@@ -193,7 +193,12 @@ def check_length(text: str, min_chars: int, max_chars: int) -> Check:
 def check_specific(text: str, anchors: Iterable[str]) -> Check:
     anchors = list(anchors)
     if not anchors:
-        return Check("specific", "영상 속 장면·말 언급", False, "영상 맥락이 없습니다. 영상을 먼저 선택해 주세요.")
+        return Check(
+            "specific",
+            "영상 속 장면·말 언급",
+            False,
+            "이 영상에서 인용할 소재를 찾지 못했습니다. 자막·설명·댓글이 있는 영상을 고르면 자동으로 채워집니다.",
+        )
     hits = matched_anchors(text, anchors)
     if hits:
         return Check("specific", "영상 속 장면·말 언급", True, "인용: " + ", ".join(hits[:3]))
