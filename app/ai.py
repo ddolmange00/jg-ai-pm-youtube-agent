@@ -136,8 +136,8 @@ def _evidence_candidates(ctx: Any) -> list[tuple[str, str]]:
         words = line.strip().split()
         if not words or re.search(r"구독.{0,4}좋아요|좋아요.{0,4}구독|시청해 주셔서|자막 제공", line):
             continue
-        quote = " ".join(words[:7])
-        while len(quote) > 38 and " " in quote:
+        quote = " ".join(words)
+        while len(quote) > 40 and " " in quote:
             quote = quote.rsplit(" ", 1)[0]
         if not rules.check_links(quote).ok:
             continue
@@ -148,15 +148,23 @@ def _evidence_candidates(ctx: Any) -> list[tuple[str, str]]:
 
 # Questions reflect a decision mentioned in the source. Unmatched topics keep the actual title.
 TOPICS = (
-    (("결혼", "장기연애"), "좋아하는 마음과 결혼할 준비의 속도가 다르면 어떻게 할까?", "서로 생각하는 때가 다를 때"),
-    (("잠수", "답장", "연락"), "연락을 더 기다릴까, 먼저 마음을 물어볼까?", "먼저 다가갈 타이밍도"),
-    (("이별", "재회", "헤어"), "다시 말을 걸고 싶은 마음을 어떻게 판단할까?", "끝난 인연을 다시 떠올릴 때"),
-    (("밀당", "확신", "어장", "썸"), "상대에게 마음을 물어봐도 괜찮은 순간은 언제일까?", "서로의 마음을 확인할 시기도"),
+    (("결혼", "장기연애"), "결혼을 생각하는 시기가 다르면 얼마나 기다려야 할까?",
+     ("서로 좋아해도 때가 다르면 어떡하죠. {brand} 연애사주에선 두 사람의 시기도 볼 수 있을까요?",
+      "마음은 같은데 결혼 생각은 다를 수도 있겠네요. {brand}에 묻는다면 궁합보다 시기가 먼저일 것 같아요.")),
+    (("잠수", "답장", "연락"), "기다리는 게 맞을까, 먼저 연락해도 될까?",
+     ("더 기다릴지 먼저 물어볼지가 제일 어렵네요. {brand} 연애사주에서는 연락할 때를 어떻게 볼까요?",
+      "답이 없으면 마음까지 멀어진 건지 헷갈리죠. {brand}에선 이런 인연을 어떻게 볼지 궁금해요.")),
+    (("이별", "재회", "헤어"), "다시 말을 걸고 싶은 마음을 어떻게 판단할까?",
+     ("그리운 건지 다시 만나고 싶은 건지 구분하기 어렵죠. {brand} 연애사주에선 재회를 어떻게 볼까요?",
+      "다시 연락할 때인지 마음을 접을 때인지, {brand}에 물어보고 싶은 건 딱 그거네요.")),
+    (("밀당", "확신", "어장", "썸"), "언제쯤 상대에게 마음을 물어봐도 될까?",
+     ("서로 눈치만 보다 끝날 수도 있겠어요. {brand} 연애사주에선 누가 먼저 표현할지도 볼 수 있을까요?",
+      "마음을 보일 때랑 한 발 물러설 때가 늘 헷갈려요. {brand}에선 그 타이밍을 어떻게 읽을까요?")),
 )
 
 
 def _topic(text: str):
-    return next(((question, bridge) for keywords, question, bridge in TOPICS
+    return next(((question, endings) for keywords, question, endings in TOPICS
                  if any(word in text for word in keywords)), None)
 
 
@@ -164,10 +172,10 @@ def _one_line(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def local_concern(ctx: Any, anchors: list[str]) -> str:
+def local_concern(ctx: Any, anchors: list[str], evidence: str = "") -> str:
     """영상 속 고민을 한 줄로. (제목이 질문이면 질문을 고민 문장으로 바꾼다)"""
-    title = _one_line(ctx.title)
-    topic = _topic(title)
+    title = re.sub(r"\[[^]]*\]|\([^)]*\)$", "", _one_line(ctx.title)).strip()
+    topic = _topic(evidence) or _topic(title)
     if topic:
         return topic[0]
     return title[:72] if title.endswith("?") else f"‘{title[:55]}’에서 어떤 선택을 할 수 있을까?"
@@ -192,15 +200,19 @@ def compose_local(
     digest = hashlib.sha256((ctx.video_id + "|".join(history[:3])).encode()).digest()
     rng = random.Random(int.from_bytes(digest[:8], "big"))
     rng.shuffle(candidates)
+    # Prefer the passages that viewers actually discuss. A tie still allows fresh alternatives.
+    audience = " ".join(ctx.top_comments[:6])
+    cues = {token for token in anchors if token in ctx.title or token in audience}
+    candidates.sort(key=lambda item: sum(token in item[1] for token in cues), reverse=True)
     best = ""
     for label, quote in candidates[:max_tries]:
         topic = _topic(quote) or _topic(ctx.title)
-        bridge = topic[1] if topic else "이런 고민은"
-        endings = [f"{brand} 연애사주에서는 {bridge} 어떻게 풀어볼까요?",
-                   f"문득 궁금해졌는데 {brand}에서는 이런 인연을 어떻게 볼까요?",
-                   f"이 주제로 {brand}에 연애사주를 물으면 어떤 질문부터 할까요?"]
+        alternatives = topic[1] if topic else (
+            "이 고민을 연애사주로 보면 어떤 얘기가 나올까요? {brand}에 한번 물어보고 싶네요.",
+            "이런 경우에는 잘 맞는 사람을 어떻게 알아볼까요. {brand}에서는 뭘 먼저 보는지 궁금해요.")
+        endings = [line.format(brand=brand) for line in alternatives]
         rng.shuffle(endings)
-        openers = ([f"“{quote}”라는 말이 기억에 남아요.", f"저는 “{quote}”라는 부분에서 생각이 많아졌어요."]
+        openers = ([f"“{quote}” 이 말이 남네요.", f"“{quote}” 여기서 잠깐 멈췄어요."]
                    if label == "자막" else [f"‘{quote}’라는 주제가 눈에 들어왔어요.", f"‘{quote}’라는 질문을 보니 궁금해졌어요."])
         for ending in endings:
             for opener in openers:
@@ -322,7 +334,7 @@ def generate_draft(
     comment = compose_local(ctx, cfg, anchors=anchors, history=history)
     result = validate(comment)
     return {
-        "concern": local_concern(ctx, anchors),
+        "concern": local_concern(ctx, anchors, result.stats.get("evidence", {}).get("line", "")),
         "comment": comment,
         "provider": "local",
         "validation": result.as_dict(),
