@@ -107,6 +107,38 @@ def _screenshot(page: Any, cfg: Any, video_id: str, tag: str) -> str:
         return ""
 
 
+def _switch_to_newest(page: Any) -> bool:
+    """댓글 정렬을 '최신순'으로 바꾼다. (인기순에서는 새 댓글이 목록에 바로 안 보일 수 있음)"""
+    try:
+        for selector in (
+            "ytd-comments-header-renderer #sort-menu",
+            "yt-sort-filter-chip",
+            "#sort-menu button",
+            "ytd-comments-header-renderer tp-yt-paper-button#sort-menu",
+        ):
+            locator = page.locator(selector).first
+            if locator.count():
+                locator.click(timeout=3_000)
+                page.wait_for_timeout(600)
+                break
+        else:
+            return False
+        for item in (
+            "ytd-menu-service-item-renderer:has-text('최신순')",
+            "tp-yt-paper-item:has-text('최신순')",
+            "ytd-menu-navigation-item-renderer:has-text('최신순')",
+            "ytd-menu-service-item-renderer:has-text('Newest first')",
+        ):
+            locator = page.locator(item).first
+            if locator.count():
+                locator.click(timeout=3_000)
+                page.wait_for_timeout(1_500)
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def post_comment(
     cfg: Any,
     profile_name: str,
@@ -265,6 +297,7 @@ def post_comment(
             found = False
             comment_url = ""
             deadline = time.time() + 35
+            switched = False
             while time.time() < deadline:
                 page.wait_for_timeout(1_200)
                 try:
@@ -276,9 +309,15 @@ def post_comment(
                     if target[:24] and target[:24] in norm_value:
                         found = True
                         break
+                if not found and not switched and time.time() > deadline - 22:
+                    # 인기순 정렬에서는 새 댓글이 안 보일 수 있어 최신순으로 한 번 바꿔 본다
+                    switched = True
+                    if _switch_to_newest(page):
+                        emit("verify", "최신순으로 정렬해 내 댓글을 다시 확인 중", 95)
+                        continue
                 if not found:
                     try:
-                        page.mouse.wheel(0, 300)
+                        page.mouse.wheel(0, 400)
                     except Exception:
                         pass
                 if found:
