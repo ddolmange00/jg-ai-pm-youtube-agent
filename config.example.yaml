@@ -43,6 +43,7 @@ comment:
 profiles:
   auto_rotate: true             # 영상마다 유튜브1 → 2 → 3 순환 배정
   chrome_channel: chrome        # 실제 크롬 실행 파일 사용 (쿠키 복호화 유지)
+  chrome_path: ""               # 비우면 자동 탐색. [창 열기(로그인)]에 쓸 chrome.exe 전체 경로(선택)
   headless: false               # 반드시 false: 화면에 보이게 실행
   typing_delay_ms: 90           # 한 글자씩 입력 사이 간격
   slow_mo: 60                   # playwright 동작 사이 지연(ms) — 화면 확인용

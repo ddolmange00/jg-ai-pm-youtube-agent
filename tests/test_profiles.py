@@ -186,3 +186,142 @@ def test_sync_cookies_locked_asks_to_close_chrome(cfg, monkeypatch, tmp_path):
     profiles_root = Path(cfg.path_of("profiles"))
     assert not (profiles_root / "유튜브1").exists()
     assert not (profiles_root / "유튜브1.tmp").exists()
+
+
+# ── [창 열기(로그인)] ─────────────────────────────────────
+class Recorder:
+    """subprocess.Popen 대신 명령만 기록한다."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], Path]] = []
+        self.pid = 4242
+
+    def __call__(self, cmd: list[str], cwd: Path) -> "Recorder":
+        self.calls.append((list(cmd), Path(cwd)))
+        return self
+
+
+def test_chrome_executable_from_config(cfg, tmp_path):
+    fake = tmp_path / "chrome.exe"
+    fake.write_bytes(b"")
+    cfg.set("profiles.chrome_path", str(fake))
+    assert profiles.chrome_executable(cfg) == fake
+
+
+def test_chrome_executable_none_when_not_found(cfg, monkeypatch, tmp_path):
+    cfg.set("profiles.chrome_path", "")
+    monkeypatch.setattr(profiles.platform, "system", lambda: "Windows")
+    for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    assert profiles.chrome_executable(cfg) is None
+
+
+def test_open_command_has_no_automation_flags(cfg, tmp_path):
+    exe = tmp_path / "chrome.exe"
+    wdir = tmp_path / "profiles" / "유튜브1"
+    cmd = profiles.open_command(exe, wdir, profiles.LOGIN_URL)
+    joined = " ".join(cmd)
+    assert cmd[0] == str(exe)
+    assert f"--user-data-dir={wdir}" in cmd
+    assert "--profile-directory=Default" in cmd
+    assert cmd[-1] == "https://www.youtube.com"
+    # 자동화 플래그가 붙으면 구글 로그인이 차단된다
+    assert "--enable-automation" not in joined
+    assert "remote-debugging" not in joined
+
+
+def test_open_login_window_creates_folder_and_spawns(cfg, tmp_path):
+    exe = tmp_path / "chrome.exe"
+    exe.write_bytes(b"")
+    cfg.set("profiles.chrome_path", str(exe))
+    recorder = Recorder()
+
+    result = profiles.open_login_window(cfg, "유튜브1", launcher=recorder)
+
+    assert result["ok"] is True, result
+    assert len(recorder.calls) == 1
+    cmd, cwd = recorder.calls[0]
+    wdir = Path(cfg.path_of("profiles")) / "유튜브1"
+    assert cwd == wdir
+    assert cmd[0] == str(exe)
+    assert f"--user-data-dir={wdir}" in cmd
+    assert cmd[-1] == "https://www.youtube.com"
+    assert result["pid"] == 4242
+    # 폴더는 바로 만들어지되, 아직 '사용 가능'은 아니다(로그인 전)
+    assert (wdir / "Default").exists()
+    status = profiles.profile_status(cfg, "유튜브1")
+    assert status.ready is False
+    assert "창 열기" in status.message
+    assert "로그인" in result["message"]
+
+
+def test_open_login_window_after_login_marks_ready(cfg, tmp_path, monkeypatch):
+    """창에서 로그인한 뒤(크롬이 쿠키를 쓴 뒤)에는 상태가 '로그인됨'으로 바뀐다."""
+    exe = tmp_path / "chrome.exe"
+    exe.write_bytes(b"")
+    cfg.set("profiles.chrome_path", str(exe))
+    recorder = Recorder()
+    profiles.open_login_window(cfg, "유튜브1", launcher=recorder)
+
+    pdir = Path(cfg.path_of("profiles")) / "유튜브1" / "Default"
+    (pdir / "Preferences").write_text("{}", encoding="utf-8")
+    (pdir / "Network").mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(pdir / "Network" / "Cookies")
+    conn.execute("CREATE TABLE cookies (host_key TEXT, name TEXT)")
+    conn.execute("INSERT INTO cookies VALUES ('.youtube.com', 'LOGIN_INFO')")
+    conn.execute("INSERT INTO cookies VALUES ('.google.com', 'SID')")
+    conn.commit()
+    conn.close()
+
+    status = profiles.profile_status(cfg, "유튜브1")
+    assert status.ready is True
+    assert status.logged_in is True
+    assert profiles.assert_ready(cfg, "유튜브1")[0] is True
+
+
+def test_open_login_window_without_chrome(cfg, monkeypatch, tmp_path):
+    cfg.set("profiles.chrome_path", "")
+    monkeypatch.setattr(profiles, "chrome_executable", lambda cfg=None: None)
+    recorder = Recorder()
+    result = profiles.open_login_window(cfg, "유튜브1", launcher=recorder)
+    assert result["ok"] is False
+    assert "크롬 실행 파일" in result["message"]
+    assert recorder.calls == []
+
+
+def test_open_login_window_unknown_profile(cfg, tmp_path):
+    exe = tmp_path / "chrome.exe"
+    exe.write_bytes(b"")
+    cfg.set("profiles.chrome_path", str(exe))
+    recorder = Recorder()
+    result = profiles.open_login_window(cfg, "없는프로필", launcher=recorder)
+    assert result["ok"] is False
+    assert "설정" in result["message"]
+    assert recorder.calls == []
+
+
+def test_open_login_window_reports_spawn_error(cfg, tmp_path):
+    exe = tmp_path / "chrome.exe"
+    exe.write_bytes(b"")
+    cfg.set("profiles.chrome_path", str(exe))
+
+    def boom(cmd, cwd):
+        raise OSError("cannot execute")
+
+    result = profiles.open_login_window(cfg, "유튜브1", launcher=boom)
+    assert result["ok"] is False
+    assert "열지 못했습니다" in result["message"]
+
+
+def test_assert_ready_blocks_when_logged_out(cfg):
+    """폴더는 있지만 유튜브 로그인 쿠키가 없으면 게시 전에 막고 '창 열기'로 안내한다."""
+    profiles.sync_profile(cfg, "유튜브1")
+    pdir = Path(cfg.path_of("profiles")) / "유튜브1" / "Default"
+    conn = sqlite3.connect(pdir / "Network" / "Cookies")
+    conn.execute("DELETE FROM cookies")
+    conn.commit()
+    conn.close()
+
+    ok, message = profiles.assert_ready(cfg, "유튜브1")
+    assert ok is False
+    assert "로그인" in message

@@ -28,15 +28,19 @@ SELECTORS = {
         "button:has-text('Accept all')",
     ],
     "signed_in": [
+        "button#avatar-btn",
+        "ytd-topbar-menu-button-renderer button#avatar-btn",
         "#avatar-btn",
         "ytd-topbar-menu-button-renderer #avatar-btn",
         "button[aria-label*='계정']",
         "button[aria-label*='Account']",
     ],
     "sign_in_prompt": [
+        "a[href*='accounts.google.com/ServiceLogin']",
         "a[href*='ServiceLogin']",
         "ytd-button-renderer:has-text('로그인') a",
         "ytd-button-renderer:has-text('Sign in') a",
+        "a[href*='passive/']",
     ],
     "comments_off": [
         "ytd-comments:has-text('댓글이 사용 중지')",
@@ -174,8 +178,9 @@ def post_comment(
             except PlaywrightError as exc:  # 크롬 미설치 / 프로필 잠김 등
                 raise PostError(
                     f"크롬을 열지 못했습니다: {str(exc).splitlines()[0][:200]}\n"
-                    "· 크롬이 설치되어 있는지, 크롬에서 이 프로필을 쓰고 있지 않은지 확인하세요.\n"
-                    "· 프로필을 방금 복사했다면 대시보드에서 '프로필 복사'를 다시 실행해 보세요.",
+                    "· 크롬이 설치되어 있는지 확인하세요.\n"
+                    "· 대시보드에서 연 로그인 창이 아직 떠 있으면 그 창을 닫고 다시 시도하세요.\n"
+                    "· 로그인이 풀렸다면 대시보드의 '창 열기(로그인)'으로 한 번 로그인해 두세요.",
                     step="launch",
                 ) from exc
 
@@ -207,7 +212,8 @@ def post_comment(
                 detail = "로그인 버튼이 보입니다." if prompt else "계정 아이콘을 찾지 못했습니다."
                 raise PostError(
                     f"'{profile_name}' 프로필이 유튜브에 로그인되어 있지 않습니다. {detail}\n"
-                    "크롬에서 해당 프로필로 유튜브에 로그인한 뒤 대시보드에서 '프로필 복사'를 다시 실행하세요.",
+                    "대시보드의 '창 열기(로그인)'을 눌러 뜬 크롬 창에서 유튜브에 로그인한 뒤, "
+                    "창을 닫고 다시 시도하세요. (로그인은 그 프로필 폴더에 저장되어 계속 유지됩니다)",
                     step="signin",
                     screenshot=shot,
                 )

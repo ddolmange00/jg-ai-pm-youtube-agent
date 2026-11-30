@@ -117,39 +117,79 @@ function renderProfiles() {
   }
   S.profiles.forEach((p) => {
     const ready = p.ready;
+    const loggedOut = p.logged_in === false;
     const selected = !S.autoRotate && S.selectedProfile === p.name;
     const row = el("div", `profile${selected ? " selected" : ""}`);
     const loginText =
-      p.logged_in === true ? "로그인됨" : p.logged_in === false ? "로그인 확인 필요" : "로그인 확인 전";
+      p.logged_in === true ? "로그인됨" : loggedOut ? "로그인 필요" : "로그인 확인 전";
+    let state;
+    let stateClass;
+    if (ready && !loggedOut) {
+      state = `사용 가능 · ${loginText}`;
+      stateClass = "ok";
+    } else {
+      state = `${loginText} · ${esc((p.message || "").slice(0, 62))}`;
+      stateClass = "bad";
+    }
     row.innerHTML = `
-      <span class="dot ${ready ? "ok" : "bad"}"></span>
-      <div style="min-width:0">
+      <span class="dot ${ready && !loggedOut ? "ok" : "bad"}"></span>
+      <div style="flex:1 1 auto;min-width:0">
         <div class="pname">${esc(p.name)}</div>
-        <div class="pstate ${ready ? "ok" : "bad"}">${ready ? "사용 가능 · " + loginText : esc(p.message).slice(0, 46)}</div>
+        <div class="pstate ${stateClass}">${state}${p.in_use ? ' · 창 열려 있음' : ""}</div>
       </div>`;
-    if (!ready) {
-      const btn = el("button", "btn small", "프로필 복사");
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        syncProfile(p.name, btn);
-      });
-      row.appendChild(btn);
-    } else if (!S.autoRotate) {
+
+    const actions = el("div", "actions");
+    const openBtn = el("button", "btn small", "창 열기(로그인)");
+    openBtn.title = "이 프로필 전용 크롬 창을 엽니다. 뜬 창에서 유튜브에 로그인하세요.";
+    openBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openProfile(p.name, openBtn);
+    });
+    actions.appendChild(openBtn);
+
+    const copyBtn = el("button", "btn small ghost", ready ? "다시 복사" : "복사");
+    copyBtn.title = "기존 크롬 프로필을 이 앱 전용 폴더로 복사합니다(보조).";
+    copyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (
+        ready &&
+        p.logged_in === true &&
+        !confirm(
+          `${p.name} 프로필을 크롬 원본에서 다시 복사할까요?\n지금 로그인된 상태가 복사한 쿠키로 바뀌며, 그 복사본이 복호화되지 않으면 로그인이 풀릴 수 있습니다.`
+        )
+      ) {
+        return;
+      }
+      syncProfile(p.name, copyBtn, ready);
+    });
+    actions.appendChild(copyBtn);
+    row.appendChild(actions);
+
+    if (ready && !loggedOut && !S.autoRotate) {
       row.addEventListener("click", () => {
         S.selectedProfile = p.name;
         renderProfiles();
       });
     }
-    if (ready && S.autoRotate) {
-      const btn = el("button", "btn small ghost", "다시 복사");
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        syncProfile(p.name, btn, true);
-      });
-      row.appendChild(btn);
-    }
     box.appendChild(row);
   });
+}
+
+async function openProfile(name, btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "여는 중…";
+  try {
+    const data = await api(`/api/profiles/${encodeURIComponent(name)}/open`, { method: "POST" });
+    if (data.profiles) S.profiles = data.profiles;
+    renderProfiles();
+    updatePostState();
+    toast(data.message || "크롬 창을 열었습니다.", "ok");
+  } catch (err) {
+    toast(err.message, "bad");
+    btn.disabled = false;
+    btn.textContent = label;
+  }
 }
 
 async function syncProfile(name, btn, force = false) {
@@ -478,8 +518,8 @@ function updatePostState() {
   if (!S.validation || !S.validation.ok) reasons.push("초안이 규칙을 통과해야 합니다.");
   if (S.hasComment) reasons.push("이미 이 영상에 댓글을 달았습니다.");
   if (S.today >= S.dailyMax) reasons.push(`오늘 상한(${S.dailyMax}개)에 도달했습니다.`);
-  const readyProfiles = (S.profiles || []).filter((p) => p.ready);
-  if (!readyProfiles.length) reasons.push("사용 가능한 크롬 프로필이 없습니다. '프로필 복사'를 먼저 실행하세요.");
+  const readyProfiles = (S.profiles || []).filter((p) => p.ready && p.logged_in !== false);
+  if (!readyProfiles.length) reasons.push("사용 가능한 크롬 프로필이 없습니다. '창 열기(로그인)'으로 유튜브에 로그인하세요.");
   const busy = S.posting === true || S.busy;
   btn.disabled = reasons.length > 0 || busy;
   hint.textContent = reasons.length
@@ -724,6 +764,7 @@ $("#draftText").addEventListener("input", () => {
 $("#provider").addEventListener("change", generateDraft);
 $("#btnPost").addEventListener("click", postComment);
 $("#btnRefreshHistory").addEventListener("click", loadHistory);
+$("#btnRefreshProfiles").addEventListener("click", loadStatus);
 $("#btnSettings").addEventListener("click", openSettings);
 $("#btnSaveSettings").addEventListener("click", (e) => {
   e.preventDefault();
@@ -754,3 +795,7 @@ loadStatus().then(loadHistory);
 setInterval(() => {
   if (!S.busy) loadStatus();
 }, 15000);
+/* 로그인 창을 닫고 대시보드로 돌아오면 프로필 상태를 바로 갱신한다 */
+window.addEventListener("focus", () => {
+  if (!S.busy) loadStatus();
+});

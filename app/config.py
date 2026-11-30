@@ -36,6 +36,7 @@ DEFAULTS: dict[str, Any] = {
     "profiles": {
         "auto_rotate": True,
         "chrome_channel": "chrome",
+        "chrome_path": "",
         "headless": False,
         "typing_delay_ms": 90,
         "slow_mo": 60,

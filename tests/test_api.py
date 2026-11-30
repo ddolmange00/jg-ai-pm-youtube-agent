@@ -247,3 +247,51 @@ def test_keys_never_returned():
     assert status["settings"]["ai_keys"]["openai"] is True
     # 테스트 뒤 정리
     main_module.cfg.set_secret("OPENAI_API_KEY", "", persist=False)
+
+
+# ── 프로필 '창 열기(로그인)' ──────────────────────────────
+def test_profile_open_endpoint(monkeypatch):
+    calls: list[str] = []
+
+    def fake_open(cfg, name):
+        calls.append(name)
+        return {
+            "ok": True,
+            "message": f"'{name}' 크롬 창을 열었습니다.",
+            "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            "working_dir": "/tmp/profiles/유튜브2",
+            "command": ["chrome.exe", "--user-data-dir=/tmp/profiles/유튜브2"],
+            "pid": 1234,
+        }
+
+    monkeypatch.setattr(main_module.profiles, "open_login_window", fake_open)
+    res = client.post("/api/profiles/유튜브2/open")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert calls == ["유튜브2"]
+    assert body["ok"] is True
+    assert "크롬 창" in body["message"]
+    assert body["chrome"].endswith("chrome.exe")
+    assert "--user-data-dir" in body["command"][1]
+    assert [p["name"] for p in body["profiles"]] == ["유튜브1", "유튜브2"]
+
+
+def test_profile_open_endpoint_reports_failure(monkeypatch):
+    monkeypatch.setattr(
+        main_module.profiles,
+        "open_login_window",
+        lambda cfg, name: {"ok": False, "message": "크롬 실행 파일을 찾지 못했습니다."},
+    )
+    res = client.post("/api/profiles/유튜브1/open")
+    assert res.status_code == 400
+    assert "크롬 실행 파일" in res.json()["detail"]
+
+
+def test_profile_open_endpoint_requires_configured_profile(monkeypatch):
+    """설정에 없는 이름은 실제 프로필 모듈에서 걸러진다(가짜 런처 사용)."""
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(profiles_module, "chrome_executable", lambda cfg=None: __import__("pathlib").Path("/bin/true"))
+    monkeypatch.setattr(profiles_module, "_spawn", lambda cmd, cwd: spawned.append(cmd))
+    res = client.post("/api/profiles/없는프로필/open")
+    assert res.status_code == 400
+    assert spawned == []

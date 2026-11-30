@@ -143,11 +143,18 @@
 
     <div class="label-row">
       <span class="label">크롬 프로필</span>
-      <label class="switch">
-        <input type="checkbox" id="autoRotate" checked />
-        <span>영상마다 자동 배정</span>
-      </label>
+      <div class="label-actions">
+        <button class="btn ghost small" id="btnRefreshProfiles" title="로그인 후 창을 닫고 이 버튼을 눌러 상태를 갱신합니다">새로고침</button>
+        <label class="switch">
+          <input type="checkbox" id="autoRotate" checked />
+          <span>영상마다 자동 배정</span>
+        </label>
+      </div>
     </div>
+    <p class="hint profile-hint">
+      <b>[창 열기(로그인)]</b>을 누르면 이 프로필 전용 크롬 창이 열립니다. 뜬 창에서 유튜브에 한 번만 로그인하고
+      <b>창을 닫은 뒤 [새로고침]</b>을 누르면, 그 로그인이 게시할 때까지 그대로 유지됩니다.
+    </p>
     <div class="profiles" id="profiles"></div>
 
     <div class="rulebox">
@@ -260,8 +267,9 @@
     </div>
 
     <div class="info">
-      <p><b>크롬 프로필</b>은 크롬 오른쪽 위 프로필 아이콘 → '추가'로 <b>유튜브1·2·3</b>을 만들고 각각 유튜브에 로그인하세요.
-        대시보드 ③에서 <b>복사</b>를 누르면 앱 전용 복사본(profiles/)이 만들어지고, 그 복사본으로 크롬이 열립니다.</p>
+      <p><b>크롬 프로필</b> — ③에서 <b>[창 열기(로그인)]</b>을 누르면 <b>유튜브1·2·3</b> 각각의 전용 크롬 창이 열립니다.
+        그 창에서 유튜브에 로그인한 뒤 창을 닫으면, 게시할 때도 그 로그인이 그대로 쓰입니다.
+        (기본 크롬 프로필을 가져오려면 <b>[복사]</b>를 쓰되, Windows 에서는 로그인이 풀릴 수 있습니다.)</p>
       <p class="muted" id="configPath"></p>
     </div>
 

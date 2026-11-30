@@ -1,12 +1,19 @@
 """크롬 프로필 연결.
 
 평소 쓰는 크롬 '기본 프로필'은 자동 제어(원격 디버깅)가 막혀 있습니다(Chrome 136+).
-그래서 이 앱은 크롬에서 쓰는 프로필(유튜브1·2·3)을 **앱 폴더(profiles/)로 복사**해
-그 복사본을 `--user-data-dir` 로 열어 제어합니다.
+그래서 이 앱은 자동화도, 사용자 로그인도 **앱 전용 프로필 폴더(profiles/유튜브1)** 하나에서 합니다.
 
-- 원본 프로필은 건드리지 않습니다.
-- 복사본에는 쿠키 암호화 키(Local State)도 함께 복사해 로그인 상태가 유지됩니다.
-- 실제 크롬 실행 파일(channel="chrome")로 열기 때문에 쿠키 복호화(앱 바인드 암호화)도 유지됩니다.
+두 가지 방법이 있습니다.
+
+1. **창 열기(로그인) — 권장**
+   실제 크롬(chrome.exe)을 `--user-data-dir=profiles/<name>` 으로 띄워(자동화 플래그 없음)
+   그 창에서 한 번만 유튜브에 로그인하면, 이후 Playwright(`channel="chrome"`)가 **같은 폴더**로
+   열기 때문에 로그인이 그대로 유지됩니다. Windows Chrome 127+ 의 App-Bound Encryption 과
+   경로가 달라 쿠키가 안 풀리는 문제도 없습니다(처음부터 이 폴더의 쿠키라서).
+2. **프로필 복사 — 보조**
+   기존 크롬 프로필(유튜브1·2·3)을 이 폴더로 복사해 옵니다. 원본은 건드리지 않지만,
+   Windows 에서는 복사해 온 쿠키가 복호화되지 않아 로그아웃 상태로 열릴 수 있습니다.
+   그래서 이제는 '창 열기(로그인)'이 기본 동작입니다.
 """
 from __future__ import annotations
 
@@ -21,7 +28,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 COPY_IGNORE_DIRS = {
     "Cache",
@@ -101,6 +108,7 @@ class ProfileStatus:
     ready: bool
     logged_in: bool | None
     message: str
+    in_use: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -110,6 +118,7 @@ class ProfileStatus:
             "ready": self.ready,
             "logged_in": self.logged_in,
             "message": self.message,
+            "in_use": self.in_use,
         }
 
 
@@ -182,6 +191,25 @@ def _cookies_db(profile_dir: Path) -> Path | None:
     return None
 
 
+def _profile_initialized(profile_dir: Path) -> bool:
+    """크롬이 이 폴더를 실제 프로필로 한 번이라도 초기화했는지.
+
+    '창 열기(로그인)'로 만들기만 한 빈 폴더를 '사용 가능'으로 속이지 않기 위한 검사다.
+    """
+    if not profile_dir.exists():
+        return False
+    return (profile_dir / "Preferences").exists() or _cookies_db(profile_dir) is not None
+
+
+def is_profile_in_use(wdir: Path) -> bool:
+    """그 프로필 폴더로 크롬이 실행 중인지(힌트).
+
+    크롬은 실행 중에 user-data-dir 에 잠금 파일을 만든다. 크래시 뒤 남을 수 있어
+    '쓰는 중'으로 단정하지 않고 안내 문구에만 쓴다.
+    """
+    return any((wdir / name).exists() for name in ("lockfile", "SingletonLock", "SingletonCookie"))
+
+
 def login_hint(profile_dir: Path) -> bool | None:
     """쿠키 DB 에 로그인 쿠키가 있는지만 확인한다(값은 읽지 않는다)."""
     db = _cookies_db(profile_dir)
@@ -216,15 +244,22 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
     wdir = working_dir(name, cfg)
     source = find_source_profile(name, cfg)
     if wdir.exists():
-        ready = (wdir / "Default").exists() or any(wdir.iterdir())
-        logged = login_hint(wdir / "Default") if (wdir / "Default").exists() else None
-        if ready and logged is False:
-            message = "복사본은 있지만 유튜브 로그인이 확인되지 않습니다. 크롬에서 로그인 후 다시 복사하세요."
-        elif ready:
-            message = "사용 가능 (앱 전용 복사본)"
+        pdir = wdir / "Default"
+        ready = _profile_initialized(pdir)
+        logged = login_hint(pdir) if pdir.exists() else None
+        in_use = is_profile_in_use(wdir)
+        if not ready:
+            message = (
+                "아직 빈 폴더입니다. '창 열기(로그인)'을 눌러 뜬 크롬 창에서 유튜브에 로그인하세요."
+            )
+        elif logged is False:
+            message = (
+                "유튜브 로그인이 확인되지 않습니다. '창 열기(로그인)'으로 크롬을 열어 로그인한 뒤 "
+                "창을 닫고 '새로고침'을 누르세요."
+            )
         else:
-            message = "폴더가 비어 있습니다. '프로필 복사'를 눌러 주세요."
-        return ProfileStatus(name, str(wdir), str(source or ""), bool(ready), logged, message)
+            message = "사용 가능 (앱 전용 프로필)"
+        return ProfileStatus(name, str(wdir), str(source or ""), bool(ready), logged, message, in_use)
 
     if source:
         logged = login_hint(source)
@@ -234,7 +269,8 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
             str(source),
             False,
             logged,
-            "크롬 프로필을 찾았습니다. '프로필 복사'를 누르면 앱 전용 복사본이 만들어집니다.",
+            f"'창 열기(로그인)'으로 이 프로필 폴더를 열어 유튜브에 로그인하거나, "
+            f"기존 크롬 '{name}' 프로필을 '복사'할 수 있습니다.",
         )
     return ProfileStatus(
         name,
@@ -242,16 +278,21 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
         "",
         False,
         None,
-        f"크롬에 '{name}' 프로필이 없습니다. 크롬 오른쪽 위 프로필 아이콘 → '추가' 로 만들고 이름을 '{name}'으로 지정하세요.",
+        f"크롬에 '{name}' 프로필이 없습니다. '창 열기(로그인)'을 누르면 새 프로필 폴더로 크롬이 열리고, "
+        f"거기서 유튜브에 로그인하면 바로 쓸 수 있습니다.",
     )
 
 
-def all_status(cfg: Any) -> list[dict[str, Any]]:
+def profile_names(cfg: Any) -> list[str]:
     names = [str(item.get("name", "")).strip() for item in (cfg.get("profiles.items", []) or [])]
     names = [n for n in names if n]
     if not names:
         names = ["유튜브1", "유튜브2", "유튜브3"]
-    return [profile_status(cfg, name).as_dict() for name in names]
+    return names
+
+
+def all_status(cfg: Any) -> list[dict[str, Any]]:
+    return [profile_status(cfg, name).as_dict() for name in profile_names(cfg)]
 
 
 def _ignore(_dir: str, names: list[str]) -> set[str]:
@@ -264,15 +305,18 @@ def _ignore(_dir: str, names: list[str]) -> set[str]:
 
 
 def sync_profile(cfg: Any, name: str, *, force: bool = False) -> dict[str, Any]:
-    """크롬 프로필 → 앱 전용 복사본(profiles/<name>)."""
+    """크롬 프로필 → 앱 전용 복사본(profiles/<name>). (보조 기능, 권장은 '창 열기(로그인)')"""
     source = find_source_profile(name, cfg)
     if not source:
         return {
             "ok": False,
-            "message": f"크롬에서 '{name}' 프로필을 찾지 못했습니다. 크롬에 해당 이름의 프로필을 먼저 만들어 주세요.",
+            "message": (
+                f"크롬에서 '{name}' 프로필을 찾지 못했습니다. 그럴 때는 '창 열기(로그인)'을 누르세요. "
+                "앱 전용 새 창이 열리고, 거기서 유튜브에 로그인하면 이 프로필로 바로 쓸 수 있습니다."
+            ),
         }
     wdir = working_dir(name, cfg)
-    if wdir.exists() and not force:
+    if wdir.exists() and not force and _profile_initialized(wdir / "Default"):
         return {"ok": True, "message": "이미 앱 전용 복사본이 있습니다. 최신 상태로 다시 복사하려면 '다시 복사'를 누르세요."}
 
     tmp = wdir.with_name(wdir.name + ".tmp")
@@ -355,6 +399,131 @@ def is_chrome_running() -> bool:
         return False
 
 
+def chrome_executable(cfg: Any = None) -> Path | None:
+    """실제 크롬 실행 파일 경로.
+
+    Playwright 의 `channel="chrome"` 과 같은 설치본을 써야 쿠키 복호화(앱 바인드 암호화)가 맞는다.
+    설정에 `profiles.chrome_path` 가 있으면 그 경로를 먼저 쓴다.
+    """
+    if cfg is not None:
+        configured = str(cfg.get("profiles.chrome_path", "") or "").strip().strip('"')
+        if configured:
+            path = Path(configured).expanduser()
+            if path.exists():
+                return path
+    system = platform.system()
+    candidates: list[Path] = []
+    if system == "Windows":
+        for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.environ.get(env_key)
+            if base:
+                candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    elif system == "Darwin":
+        candidates.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+        candidates.append(
+            Path.home() / "Applications" / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome"
+        )
+    else:
+        for exe_name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+            found = shutil.which(exe_name)
+            if found:
+                candidates.append(Path(found))
+    for path in candidates:
+        if path.exists():
+            return path
+    return None
+
+
+def prepare_working_dir(cfg: Any, name: str) -> Path:
+    """앱 전용 프로필 폴더를 만든다(없으면). 크롬이 그대로 쓸 수 있게 Default 까지."""
+    wdir = working_dir(name, cfg)
+    (wdir / "Default").mkdir(parents=True, exist_ok=True)
+    return wdir
+
+
+def open_command(chrome_path: Path, wdir: Path, url: str) -> list[str]:
+    """Pure Chrome 창 열기 명령. 자동화 플래그는 절대 넣지 않는다.
+
+    `--enable-automation`/`--remote-debugging-*` 가 붙으면 구글 로그인이
+    '이 브라우저 또는 앱은 안전하지 않을 수 있습니다'로 막힌다.
+    """
+    return [
+        str(chrome_path),
+        f"--user-data-dir={wdir}",
+        "--profile-directory=Default",
+        "--lang=ko-KR",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-session-crashed-bubble",
+        "--hide-crash-restore-bubble",
+        url,
+    ]
+
+
+def _spawn(cmd: list[str], cwd: Path) -> subprocess.Popen:
+    """대시보드(서버)와 분리해서 크롬을 띄운다. 서버를 꺼도 창은 남는다."""
+    kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "close_fds": True,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if platform.system() == "Windows":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+            subprocess, "DETACHED_PROCESS", 0
+        )
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(cmd, **kwargs)
+
+
+LOGIN_URL = "https://www.youtube.com"
+
+
+def open_login_window(
+    cfg: Any,
+    name: str,
+    *,
+    url: str = LOGIN_URL,
+    launcher: Callable[[list[str], Path], Any] | None = None,
+) -> dict[str, Any]:
+    """`[창 열기(로그인)]` — 앱 전용 프로필 폴더로 실제 크롬을 연다.
+
+    이 창에서 한 번 로그인해 두면, 이후 Playwright 가 같은 폴더를 열기 때문에
+    로그인 세션이 그대로 유지된다(복사해 온 쿠키의 복호화 문제 없음).
+    """
+    if name not in profile_names(cfg):
+        return {"ok": False, "message": f"'{name}' 프로필은 설정(config.yaml profiles.items)에 없습니다."}
+    chrome = chrome_executable(cfg)
+    if not chrome:
+        return {
+            "ok": False,
+            "message": (
+                "크롬 실행 파일을 찾지 못했습니다. 크롬을 설치했는지 확인하거나, "
+                "config.yaml 의 profiles.chrome_path 에 chrome.exe 전체 경로를 적어 주세요."
+            ),
+        }
+    wdir = prepare_working_dir(cfg, name)
+    cmd = open_command(chrome, wdir, url)
+    spawn = launcher or _spawn
+    try:
+        process = spawn(cmd, wdir)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"크롬 창을 열지 못했습니다: {str(exc)[:200]}"}
+    return {
+        "ok": True,
+        "message": (
+            f"'{name}' 크롬 창을 열었습니다. 뜬 창에서 유튜브에 로그인한 뒤, "
+            "창을 닫고 '새로고침'을 누르면 이 프로필이 '로그인됨'으로 바뀝니다."
+        ),
+        "command": cmd,
+        "working_dir": str(wdir),
+        "chrome": str(chrome),
+        "pid": getattr(process, "pid", None),
+    }
+
+
 def launch_kwargs(cfg: Any, name: str) -> dict[str, Any]:
     """Playwright launch_persistent_context 인자."""
     wdir = working_dir(name, cfg)
@@ -387,7 +556,9 @@ def assert_ready(cfg: Any, name: str) -> tuple[bool, str]:
     if not status.ready:
         return False, status.message
     if not (wdir / "Default").exists():
-        return False, "앱 전용 복사본 구조가 올바르지 않습니다. '프로필 복사'를 다시 실행해 주세요."
+        return False, "프로필 폴더 구조가 올바르지 않습니다. '창 열기(로그인)'로 다시 열어 주세요."
+    if status.logged_in is False:
+        return False, status.message
     return True, status.message
 
 

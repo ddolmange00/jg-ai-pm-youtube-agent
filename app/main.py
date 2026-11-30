@@ -267,6 +267,25 @@ async def sync_profile(name: str, force: bool = False) -> dict[str, Any]:
     return {"ok": True, "message": result.get("message", ""), "profiles": profiles.all_status(cfg)}
 
 
+@app.post("/api/profiles/{name}/open")
+async def open_profile(name: str) -> dict[str, Any]:
+    """[창 열기(로그인)] — 앱 전용 프로필 폴더로 실제 크롬을 연다(자동화 플래그 없음).
+
+    뜬 창에서 한 번 로그인해 두면 이후 Playwright 게시에도 그 로그인이 유지된다.
+    """
+    result = await asyncio.to_thread(profiles.open_login_window, cfg, name)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message", "크롬 창을 열지 못했습니다."))
+    return {
+        "ok": True,
+        "message": result.get("message", ""),
+        "chrome": result.get("chrome", ""),
+        "working_dir": result.get("working_dir", ""),
+        "command": result.get("command", []),
+        "profiles": profiles.all_status(cfg),
+    }
+
+
 # ── 영상 ───────────────────────────────────────────────────
 @app.post("/api/videos/search")
 async def search(payload: SearchRequest) -> dict[str, Any]:
@@ -437,7 +456,8 @@ async def validate_draft(payload: ValidateRequest) -> dict[str, Any]:
 # ── 게시 ───────────────────────────────────────────────────
 def _pick_profile(requested: str) -> str:
     statuses = profiles.all_status(cfg)
-    ready = [p for p in statuses if p["ready"]]
+    # 폴더가 있고, 로그인이 '아니라고 확인된' 것이 아닌 프로필만 쓴다.
+    usable = [p for p in statuses if p["ready"] and p.get("logged_in") is not False]
     if requested and requested != "auto":
         target = next((p for p in statuses if p["name"] == requested), None)
         if not target:
@@ -445,18 +465,32 @@ def _pick_profile(requested: str) -> str:
         if not target["ready"]:
             raise HTTPException(
                 status_code=409,
-                detail=f"'{requested}' 프로필이 아직 준비되지 않았습니다. 대시보드에서 '프로필 복사'를 실행하세요. ({target['message']})",
+                detail=(
+                    f"'{requested}' 프로필이 아직 준비되지 않았습니다. 대시보드에서 "
+                    f"'창 열기(로그인)'을 눌러 유튜브에 로그인해 주세요. ({target['message']})"
+                ),
+            )
+        if target.get("logged_in") is False:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"'{requested}' 프로필이 유튜브에 로그인되어 있지 않습니다. "
+                    "대시보드에서 '창 열기(로그인)'으로 크롬을 열어 로그인한 뒤 창을 닫고 다시 시도하세요."
+                ),
             )
         return requested
-    if not ready:
+    if not usable:
         raise HTTPException(
             status_code=409,
-            detail="사용할 수 있는 크롬 프로필이 없습니다. 크롬에 유튜브1 프로필로 로그인한 뒤 대시보드에서 '프로필 복사'를 실행하세요.",
+            detail=(
+                "사용할 수 있는 크롬 프로필이 없습니다. 대시보드 ③에서 '창 열기(로그인)'을 누른 뒤 "
+                "뜬 크롬 창에서 유튜브에 로그인하고, 창을 닫으면 바로 쓸 수 있습니다."
+            ),
         )
     if bool(cfg.get("profiles.auto_rotate", True)):
-        index = store.next_rotation_index(len(ready))
-        return ready[index % len(ready)]["name"]
-    return ready[0]["name"]
+        index = store.next_rotation_index(len(usable))
+        return usable[index % len(usable)]["name"]
+    return usable[0]["name"]
 
 
 @app.post("/api/comments")
