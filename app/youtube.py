@@ -101,6 +101,10 @@ class VideoContext:
     def top_comments(self) -> list[str]:
         return [c["text"] for c in self.comments[:8]]
 
+    def evidence_sources(self) -> list[tuple[str, str]]:
+        lines = [("자막", line) for line in self.transcript_lines[:60] if len(line.split()) >= 2]
+        return lines or [("제목", self.title), ("설명", self.description[:600])]
+
     def anchors(self, brand: str = "") -> list[str]:
         return rules.build_anchors(
             title=self.title,

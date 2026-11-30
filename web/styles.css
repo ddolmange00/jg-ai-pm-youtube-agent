@@ -507,3 +507,37 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
   overflow: hidden;
 }
 .fresh-draft .muted { font-size: 11.5px; }
+
+/* Editing workspace */
+:root { --bg: #f2f4f4; --ink: #172b30; --radius: 10px; }
+.topbar { padding-block: 15px; }
+.brand-text h1 { font-size: 20px; letter-spacing: -.06em; }
+#panel2 { border-top: 3px solid var(--teal); }
+.evidence { margin: 14px 0; padding: 12px 15px; border-left: 3px solid #58958b; background: #f0f6f4; }
+.evidence figcaption { color: var(--teal-dark); font-size: 12px; font-weight: 700; }
+.evidence blockquote { margin: 6px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+.evidence mark { background: #cce9dc; color: inherit; }
+.account-select { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; font-weight: 600; }
+#checkDetails { margin: 14px 0; padding: 10px; border-top: 1px solid var(--line); }
+summary { cursor: pointer; }
+.btn:focus-visible, summary:focus-visible, .vcard:focus-visible { outline: 3px solid #449c8a; outline-offset: 2px; }
+@media (min-width: 1020px) {
+  .grid { grid-template-columns: minmax(260px, .95fr) minmax(340px, 1.4fr) minmax(225px, .78fr); }
+  .grid #panel3 { grid-column: auto; position: sticky; top: 82px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open], #draftBody:not(.hidden), .result:not(.hidden) { animation: reveal .2s ease-out; }
+  .bar { transition: width .28s ease-out; }
+  @keyframes reveal { from { opacity: .2; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.panel { min-width: 0; }
+@media (max-width: 520px) {
+  .topbar-right { flex-wrap: wrap; gap: 6px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .row { flex-wrap: wrap; }
+  .row .input { flex: 1 1 8rem; }
+  .row .select { flex: 0 1 auto; }
+}

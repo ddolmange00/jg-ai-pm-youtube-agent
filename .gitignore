@@ -24,3 +24,8 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Windows package
+build/
+dist/
+CommentStudio.spec

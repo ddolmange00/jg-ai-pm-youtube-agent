@@ -269,6 +269,23 @@ def check_brand(text: str, brand: str) -> Check:
 
 
 # ── 종합 ────────────────────────────────────────────────────
+def find_evidence(text: str, sources: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Return an actual contiguous phrase and its source, excluding viewer comments."""
+    text = normalize(text)
+    best = {}
+    for label, raw in sources:
+        line = normalize(raw)
+        if not line:
+            continue
+        match = SequenceMatcher(None, line, text, autojunk=False).find_longest_match()
+        phrase = line[match.a:match.a + match.size].strip()
+        if len(phrase) < 6 or (len(phrase.split()) < 2 and phrase != line):
+            continue
+        if len(phrase) > len(best.get("phrase", "")):
+            best = {"source": label, "line": line, "phrase": phrase}
+    return best
+
+
 def validate_comment(
     text: str,
     *,
@@ -279,6 +296,7 @@ def validate_comment(
     max_chars: int = 120,
     extra_forbidden: Iterable[str] = (),
     uniqueness_threshold: float = 0.8,
+    sources: Iterable[tuple[str, str]] | None = None,
 ) -> ValidationResult:
     text = normalize(text)
     checks = [
@@ -291,11 +309,16 @@ def validate_comment(
         check_contact(text),
         check_brand(text, brand),
     ]
+    evidence = find_evidence(text, sources) if sources is not None else {}
+    if sources is not None:
+        checks[1] = Check("specific", "원문 근거", bool(evidence),
+                          evidence.get("phrase", "자막(없으면 제목·설명)의 구체적인 표현을 포함해 주세요."))
     extras = [w for w in extra_forbidden if w and w in text]
     if extras:
         checks.append(Check("extra_forbidden", "추가 금지어 없음", False, "금지어: " + ", ".join(extras)))
     stats = {
         "chars": char_count(text),
+        "evidence": evidence,
         "anchors_matched": matched_anchors(text, anchors),
     }
     return ValidationResult(ok=all(c.ok for c in checks), checks=checks, stats=stats)

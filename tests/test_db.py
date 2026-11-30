@@ -75,3 +75,17 @@ def test_settings_roundtrip(tmp_path):
 def test_utc_now_iso_format():
     value = utc_now_iso()
     assert datetime.fromisoformat(value).tzinfo is not None
+
+
+def test_parallel_requests_reserve_one_slot(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = make_store(tmp_path)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        attempts = list(pool.map(lambda i: store.reserve_attempt(str(i), "제목", "유튜브1", "본문", 1), range(6)))
+    assert sum(decision.ok for decision, _ in attempts) == 1
+    assert len(store.history()) == 1
+    row = store.history()[0]
+    store.finish_attempt(row["id"], False, unconfirmed=True)
+    assert store.posting_decision(row["video_id"], 10).code == "duplicate_video"
+    assert store.posting_decision("other", 1).code == "daily_limit"

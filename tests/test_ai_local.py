@@ -117,3 +117,17 @@ def test_prompt_contains_context_and_rules(cfg):
     assert "인기 댓글" in prompt
     assert "이미 쓴 댓글" in prompt
     assert "40~120자" in prompt
+
+
+@pytest.mark.parametrize("ctx", CONFIGS)
+def test_draft_points_at_actual_video_source(ctx, cfg):
+    draft = ai.generate_draft(ctx, cfg, provider="local")
+    evidence = draft["validation"]["stats"]["evidence"]
+    assert evidence["source"] == ("자막" if ctx.transcript_lines else "제목")
+    assert evidence["phrase"] in draft["comment"]
+    assert (evidence["source"], evidence["line"]) in ctx.evidence_sources()
+
+
+def test_audience_reaction_is_not_a_video_quote():
+    ctx = CONFIGS[0]
+    assert not rules.find_evidence(ctx.comments[0]["text"], ctx.evidence_sources())
