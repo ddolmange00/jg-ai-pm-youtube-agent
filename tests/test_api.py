@@ -100,7 +100,7 @@ def test_health():
 def test_index_served():
     response = client.get("/")
     assert response.status_code == 200
-    assert "유튜브 댓글 에이전트" in response.text
+    assert "댓글 스튜디오" in response.text
 
 
 def test_search_returns_cards_with_fresh_flags():

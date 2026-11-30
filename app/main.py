@@ -60,11 +60,44 @@ class DraftRequest(BaseModel):
     video_id: str
     provider: str = ""
     text: str = ""
+    profile: str = ""
+    variant: int = 0
 
 
 class ValidateRequest(BaseModel):
     video_id: str
     text: str
+
+
+class VariantsRequest(BaseModel):
+    video_id: str
+    profile: str = ""
+    provider: str = ""
+    count: int = 3
+
+
+class AccountsDraftRequest(BaseModel):
+    video_id: str
+    profiles: list[str] = []
+    provider: str = ""
+
+
+class RefineRequest(BaseModel):
+    video_id: str
+    text: str
+    profile: str = ""
+    provider: str = ""
+    instruction: str = ""
+
+
+class ProfileCreate(BaseModel):
+    name: str
+    persona: str = ""
+    open_window: bool = False
+
+
+class ProfileUpdate(BaseModel):
+    persona: str | None = None
 
 
 class CommentRequest(BaseModel):
@@ -177,6 +210,47 @@ def _settings_view() -> dict[str, Any]:
     }
 
 
+def _persona(name: str) -> str:
+    if not name:
+        return ""
+    for item in cfg.get("profiles.items", []) or []:
+        if str(item.get("name", "")).strip() == name:
+            return str(item.get("persona", "") or "").strip()
+    return ""
+
+
+def _history_for(profile: str = "") -> list[str]:
+    """이 계정의 최근 문장을 앞에 두고, 다른 계정 문장도 중복 검사에 포함한다."""
+    all_texts = store.recent_texts(40)
+    if not profile:
+        return all_texts
+    own = store.recent_texts(20, profile=profile)
+    rest = [text for text in all_texts if text not in own]
+    return own + rest
+
+
+def _ready_profile_names() -> list[str]:
+    statuses = profiles.all_status(cfg)
+    ready = [p["name"] for p in statuses if p.get("ready") and p.get("logged_in") is not False]
+    return ready or [p["name"] for p in statuses]
+
+
+def _draft_view(video_id: str, ctx: youtube.VideoContext, result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "video_id": video_id,
+        "concern": result.get("concern", ""),
+        "comment": result.get("comment", ""),
+        "provider": result.get("provider", "local"),
+        "persona": result.get("persona", ""),
+        "validation": result.get("validation", {}),
+        "anchors": result.get("anchors", []),
+        "notes": result.get("notes", []),
+        "transcript_available": bool(ctx.transcript_lines),
+        "comments_used": len(ctx.comments),
+        "context_notes": ctx.notes,
+    }
+
+
 # ── 화면 ───────────────────────────────────────────────────
 @app.get("/")
 def index() -> FileResponse:
@@ -196,12 +270,15 @@ def health() -> dict[str, Any]:
 @app.get("/api/status")
 def status() -> dict[str, Any]:
     today = store.success_count_today()
+    stats = store.history_stats(7)
     return {
         "today_count": today,
         "daily_max": int(cfg.get("limits.daily_max_comments", 10)),
         "remaining": max(0, int(cfg.get("limits.daily_max_comments", 10)) - today),
         "profiles": profiles.all_status(cfg),
         "settings": _settings_view(),
+        "stats": stats,
+        "profile_stats": stats.get("by_profile", []),
         "active_job": runner.active(),
         "chrome_running": profiles.is_chrome_running(),
         "chrome_user_data": str(profiles.chrome_user_data_dir() or ""),
@@ -284,6 +361,37 @@ async def open_profile(name: str) -> dict[str, Any]:
         "command": result.get("command", []),
         "profiles": profiles.all_status(cfg),
     }
+
+
+@app.post("/api/profiles")
+async def create_profile(payload: ProfileCreate) -> dict[str, Any]:
+    result = profiles.add_profile(cfg, payload.name, payload.persona)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message", "프로필을 추가하지 못했습니다."))
+    message = result.get("message", "")
+    if payload.open_window:
+        opened = await asyncio.to_thread(profiles.open_login_window, cfg, result["name"])
+        if opened.get("ok"):
+            message += " " + str(opened.get("message", ""))
+        else:
+            message += " " + str(opened.get("message", "크롬 창은 열지 못했습니다."))
+    return {"ok": True, "message": message, "profiles": profiles.all_status(cfg)}
+
+
+@app.patch("/api/profiles/{name}")
+async def patch_profile(name: str, payload: ProfileUpdate) -> dict[str, Any]:
+    result = profiles.update_profile(cfg, name, persona=payload.persona)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("message", "프로필을 찾지 못했습니다."))
+    return {"ok": True, "message": result.get("message", ""), "profiles": profiles.all_status(cfg)}
+
+
+@app.delete("/api/profiles/{name}")
+async def delete_profile(name: str, delete_folder: bool = False) -> dict[str, Any]:
+    result = profiles.remove_profile(cfg, name, delete_folder=delete_folder)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message", "프로필을 삭제하지 못했습니다."))
+    return {"ok": True, "message": result.get("message", ""), "profiles": profiles.all_status(cfg)}
 
 
 # ── 영상 ───────────────────────────────────────────────────
@@ -404,9 +512,16 @@ async def video_context(video_id: str, refresh: bool = False) -> dict[str, Any]:
 @app.post("/api/draft")
 async def make_draft(payload: DraftRequest) -> dict[str, Any]:
     ctx = await _context(payload.video_id)
-    history = store.recent_texts(30)
+    history = _history_for(payload.profile)
+    persona = _persona(payload.profile)
     result = await asyncio.to_thread(
-        ai.generate_draft, ctx, cfg, history=history, provider=payload.provider
+        ai.generate_draft,
+        ctx,
+        cfg,
+        history=history,
+        provider=payload.provider,
+        persona=persona,
+        variant=payload.variant,
     )
     if payload.text:
         validation = rules.validate_comment(
@@ -419,18 +534,73 @@ async def make_draft(payload: DraftRequest) -> dict[str, Any]:
         )
         result["validation"] = validation.as_dict()
         result["comment"] = payload.text
+    data = _draft_view(payload.video_id, ctx, result)
+    data["profile"] = payload.profile
+    return data
+
+
+@app.post("/api/draft/variants")
+async def make_variants(payload: VariantsRequest) -> dict[str, Any]:
+    ctx = await _context(payload.video_id)
+    history = _history_for(payload.profile)
+    variants = await asyncio.to_thread(
+        ai.generate_variants,
+        ctx,
+        cfg,
+        count=max(2, min(5, payload.count or 3)),
+        persona=_persona(payload.profile),
+        history=history,
+        provider=payload.provider,
+    )
     return {
         "video_id": payload.video_id,
-        "concern": result.get("concern", ""),
-        "comment": result.get("comment", ""),
-        "provider": result.get("provider", "local"),
-        "validation": result.get("validation", {}),
-        "anchors": result.get("anchors", []),
-        "notes": result.get("notes", []),
-        "transcript_available": bool(ctx.transcript_lines),
-        "comments_used": len(ctx.comments),
+        "profile": payload.profile,
+        "persona": _persona(payload.profile),
+        "variants": variants,
+        "anchors": ctx.anchors(cfg.get("comment.brand", "운명원"))[:12],
         "context_notes": ctx.notes,
     }
+
+
+@app.post("/api/draft/accounts")
+async def make_account_drafts(payload: AccountsDraftRequest) -> dict[str, Any]:
+    """계정(프로필)마다 말투가 다른 초안을 한 번에 만든다."""
+    ctx = await _context(payload.video_id)
+    names = [name for name in payload.profiles if name in profiles.profile_names(cfg)]
+    if not names:
+        names = _ready_profile_names()
+    names = names[:6]
+    personas = [(name, _persona(name)) for name in names]
+    drafts = await asyncio.to_thread(
+        ai.generate_for_personas,
+        ctx,
+        cfg,
+        personas,
+        history=store.recent_texts(40),
+        provider=payload.provider,
+    )
+    return {
+        "video_id": payload.video_id,
+        "drafts": drafts,
+        "anchors": ctx.anchors(cfg.get("comment.brand", "운명원"))[:12],
+        "context_notes": ctx.notes,
+    }
+
+
+@app.post("/api/draft/refine")
+async def refine(payload: RefineRequest) -> dict[str, Any]:
+    ctx = await _context(payload.video_id)
+    result = await asyncio.to_thread(
+        ai.refine_draft,
+        ctx,
+        cfg,
+        payload.text,
+        persona=_persona(payload.profile),
+        instruction=payload.instruction,
+        history=_history_for(payload.profile),
+        provider=payload.provider,
+    )
+    return {"video_id": payload.video_id, "profile": payload.profile, **result}
 
 
 @app.post("/api/draft/validate")
@@ -551,13 +721,77 @@ def jobs() -> dict[str, Any]:
 
 
 @app.get("/api/history")
-def history(limit: int = 60) -> dict[str, Any]:
+def history(
+    limit: int = 60,
+    offset: int = 0,
+    status: str = "",
+    profile: str = "",
+    days: int = 0,
+    q: str = "",
+) -> dict[str, Any]:
     today = store.success_count_today()
+    status = status if status in {"success", "failed", "pending"} else ""
+    items = store.history(
+        limit=max(1, min(200, limit)),
+        offset=max(0, offset),
+        status=status,
+        profile=profile,
+        days=max(0, min(365, days)),
+        q=q,
+    )
     return {
-        "history": store.history(limit=max(1, min(200, limit))),
+        "history": items,
+        "stats": store.history_stats(max(7, days or 7)),
         "today_count": today,
         "daily_max": int(cfg.get("limits.daily_max_comments", 10)),
+        "filters": {"status": status, "profile": profile, "days": days, "q": q},
     }
+
+
+@app.get("/api/history/export")
+def history_export(
+    status: str = "",
+    profile: str = "",
+    days: int = 0,
+    q: str = "",
+) -> Response:
+    """실행 기록 CSV. 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM 을 붙인다."""
+    status = status if status in {"success", "failed", "pending"} else ""
+    items = store.history(
+        limit=5000,
+        status=status,
+        profile=profile,
+        days=max(0, min(365, days)),
+        q=q,
+    )
+
+    def cell(value: Any) -> str:
+        text = str(value or "").replace('"', '""')
+        return f'"{text}"'
+
+    lines = ["시각,영상,프로필,댓글,결과,사유,댓글 링크,화면 캡처"]
+    for item in items:
+        lines.append(
+            ",".join(
+                cell(value)
+                for value in (
+                    item.get("posted_at_kst") or item.get("created_at_kst"),
+                    item.get("video_title") or item.get("video_id"),
+                    item.get("profile"),
+                    item.get("text"),
+                    {"success": "성공", "failed": "실패", "pending": "진행중"}.get(item.get("status"), item.get("status")),
+                    (item.get("reason") or "").split("\n")[0],
+                    item.get("comment_url"),
+                    item.get("screenshot"),
+                )
+            )
+        )
+    body = "\ufeff" + "\n".join(lines) + "\n"
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="jg-comment-history.csv"'},
+    )
 
 
 # ── 정적 파일 ──────────────────────────────────────────────

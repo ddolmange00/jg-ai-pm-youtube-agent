@@ -47,6 +47,11 @@ STOPWORDS = {
 }
 
 TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+# 앵커로 남겨도 되는 영문 약어(성격 유형 등). URL 조각·채널명은 걸러낸다.
+ASCII_ALLOW = {
+    "mbti", "intp", "intj", "istp", "isfp", "infp", "enfp", "entp", "estp", "esfp",
+    "enfj", "infj", "isfj", "estj", "esfj", "entj", "istj",
+}
 
 # 앵커로 쓸 때 어색한 꼬리(조사·어미)를 떼어 낸다. 예: '연애랑' → '연애'(=흔한 말이라 탈락)
 PARTICLE_SUFFIXES = (
@@ -65,6 +70,8 @@ def _clean_token(token: str) -> str | None:
             token = token[: -len(suffix)]
             break
     if len(token) < 2 or token in STOPWORDS:
+        return None
+    if token.isascii() and token.lower() not in ASCII_ALLOW:
         return None
     if len(token) >= 3 and token.endswith(ENDING_SUFFIXES):
         return None
@@ -268,6 +275,113 @@ def check_brand(text: str, brand: str) -> Check:
     return Check("brand", f"'{brand}' 유도", False, f"댓글 어딘가에 '{brand}'가 자연스럽게 들어가야 합니다.")
 
 
+# ── '사람이 쓴 것처럼' 보이는지 (AI 티 측정) ──────────────────
+# 규칙 통과/탈락과는 별개로, 화면에 0~100 점수와 이유를 보여 주기 위한 휴리스틱이다.
+# 점수 하나로 사람/봇을 판정하지 않고, '어디를 다듬으면 좋은지'를 알려 주는 용도다.
+AI_TELL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"결론적으로|요약하자면|정리하자면"), "설명문 같은 접속어"),
+    (re.compile(r"첫째|둘째|셋째"), "목록형 표현"),
+    (re.compile(r"도움이\s*(많이\s*)?되었|유익한\s*(정보|영상)|좋은\s*정보\s*감사"), "정보글 상투어"),
+    (re.compile(r"많은\s*분들께|여러분께\s*말씀"), "방송 멘트"),
+    (re.compile(r"운명원[^.!?\n]{0,30}운명원"), "브랜드 이름 반복"),
+    (re.compile(r"[!?]{2,}"), "문장부호 반복"),
+    (re.compile(r"매우|굉장히|상당히|정말로"), "과한 부사"),
+    (re.compile(r"라고\s*생각합니다|라고\s*느꼈습니다"), "보고서 말투"),
+]
+LAUGH_RE = re.compile(r"ㅋㅋ+|ㅎㅎ+|ㅠㅠ+|ㅜㅜ+")
+EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+FORMAL_END_RE = re.compile(r"(습니다|입니다|십시오|하겠습니다)")
+SOFT_END_RE = re.compile(r"(어요|아요|네요|죠|거든요|는데요|더라고요|같아요)")
+
+
+def human_likeness(
+    text: str,
+    *,
+    brand: str = "운명원",
+    anchors: Iterable[str] = (),
+    min_chars: int = 40,
+    max_chars: int = 120,
+) -> dict[str, Any]:
+    """'사람이 쓴 댓글처럼 보이는 정도'를 0~100으로 보여 준다.
+
+    완벽한 판별기가 아니라 편집 가이드다. 감점 이유(notes)를 함께 돌려주어
+    사용자가 어디를 고치면 좋을지 바로 알 수 있게 한다.
+    """
+    text = normalize(text)
+    anchors = list(anchors)
+    score = 76
+    notes: list[str] = []
+    length = char_count(text)
+
+    if min_chars <= length <= max_chars:
+        score += 5
+    else:
+        score -= 20
+        notes.append("길이가 규칙 범위를 벗어났어요.")
+
+    sentences = [s for s in re.split(r"[.!?…\n]+", text) if s.strip()]
+    if 2 <= len(sentences) <= 4:
+        score += 5
+    elif len(sentences) == 1 and length > 60:
+        score -= 8
+        notes.append("한 문장이 길어요. 두세 번 끊으면 훨씬 자연스러워요.")
+
+    laughs = LAUGH_RE.findall(text)
+    emojis = EMOJI_RE.findall(text)
+    if 1 <= len(laughs) + len(emojis) <= 2:
+        score += 6
+    elif len(laughs) + len(emojis) >= 4:
+        score -= 9
+        notes.append("ㅋㅋ·이모지가 많아 가볍게 보일 수 있어요.")
+
+    brand_count = text.count(brand) if brand else 0
+    if brand:
+        if brand_count == 1:
+            score += 4
+        elif brand_count == 0:
+            score -= 22
+            notes.append(f"'{brand}'가 빠졌어요.")
+        else:
+            score -= 14
+            notes.append(f"'{brand}'가 {brand_count}번 나와요. 한 번이면 충분해요.")
+
+    if len(FORMAL_END_RE.findall(text)) >= 2:
+        score -= 7
+        notes.append("'~습니다'가 반복돼 보고서처럼 읽혀요. '~어요'로 풀어 보세요.")
+    if SOFT_END_RE.search(text):
+        score += 3
+    if "…" in text or "..." in text:
+        score += 3
+    if "?" in text:
+        score += 2
+    if any(word in text for word in ("저도", "제가", "나는", "내가")):
+        score += 2
+    if anchors and matched_anchors(text, anchors):
+        score += 4
+    else:
+        score -= 3
+
+    for pattern, reason in AI_TELL_PATTERNS:
+        if pattern.search(text):
+            score -= 12
+            notes.append(f"{reason}이 보여요.")
+
+    if len(set(re.findall(r"[가-힣]{2,}", text))) <= 3 and length > 50:
+        score -= 5
+        notes.append("같은 단어가 반복돼요.")
+
+    score = max(0, min(100, int(round(score))))
+    if score >= 85:
+        label = "사람 같아요"
+    elif score >= 70:
+        label = "거의 자연스러워요"
+    elif score >= 50:
+        label = "조금 더 다듬으면 좋아요"
+    else:
+        label = "AI 티가 나요"
+    return {"score": score, "label": label, "notes": notes[:4]}
+
+
 # ── 종합 ────────────────────────────────────────────────────
 def validate_comment(
     text: str,
@@ -297,6 +411,13 @@ def validate_comment(
     stats = {
         "chars": char_count(text),
         "anchors_matched": matched_anchors(text, anchors),
+        "human": human_likeness(
+            text,
+            brand=brand,
+            anchors=anchors,
+            min_chars=min_chars,
+            max_chars=max_chars,
+        ),
     }
     return ValidationResult(ok=all(c.ok for c in checks), checks=checks, stats=stats)
 

@@ -151,32 +151,142 @@ class Store:
             ).fetchall()
         return sum(1 for r in rows if to_kst(r["posted_at"]).date().isoformat() == day_iso)
 
-    def recent_texts(self, limit: int = 40) -> list[str]:
+    def recent_texts(self, limit: int = 40, profile: str = "") -> list[str]:
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT text FROM comments WHERE status IN ('success','pending')"
-                " ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if profile:
+                rows = conn.execute(
+                    "SELECT text FROM comments WHERE status IN ('success','pending') AND profile=?"
+                    " ORDER BY id DESC LIMIT ?",
+                    (profile, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT text FROM comments WHERE status IN ('success','pending')"
+                    " ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
         return [r["text"] for r in rows]
 
-    def history(self, limit: int = 60) -> list[dict[str, Any]]:
+    def _all_history_rows(self, limit: int = 2000) -> list[sqlite3.Row]:
         with self.connect() as conn:
-            rows = conn.execute(
+            return conn.execute(
                 "SELECT id, video_id, video_title, profile, text, status, reason, screenshot,"
                 " comment_url, created_at, posted_at FROM comments ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        out = []
-        for row in rows:
-            item = dict(row)
-            item["created_at_kst"] = to_kst(row["created_at"]).strftime("%m-%d %H:%M:%S")
-            item["posted_at_kst"] = (
-                to_kst(row["posted_at"]).strftime("%m-%d %H:%M:%S") if row["posted_at"] else ""
+
+    @staticmethod
+    def _history_item(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["created_at_kst"] = to_kst(row["created_at"]).strftime("%m-%d %H:%M:%S")
+        item["posted_at_kst"] = (
+            to_kst(row["posted_at"]).strftime("%m-%d %H:%M:%S") if row["posted_at"] else ""
+        )
+        item["created_date"] = to_kst(row["created_at"]).date().isoformat()
+        item["posted_date"] = to_kst(row["posted_at"]).date().isoformat() if row["posted_at"] else ""
+        item["url"] = f"https://www.youtube.com/watch?v={row['video_id']}"
+        return item
+
+    def history(
+        self,
+        limit: int = 60,
+        *,
+        offset: int = 0,
+        status: str = "",
+        profile: str = "",
+        days: int = 0,
+        q: str = "",
+    ) -> list[dict[str, Any]]:
+        """실행 기록. 필터는 로컬 규모(수천 건)에서 파이썬으로 처리해 시간대 계산을 단순하게 둔다."""
+        rows = self._all_history_rows(limit=5000)
+        items = [self._history_item(row) for row in rows]
+        if status:
+            items = [item for item in items if item["status"] == status]
+        if profile:
+            items = [item for item in items if item["profile"] == profile]
+        if days and days > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            cutoff_date = cutoff.astimezone(KST).date().isoformat()
+            items = [
+                item
+                for item in items
+                if (item["posted_date"] or item["created_date"]) >= cutoff_date
+            ]
+        if q:
+            needle = q.strip().lower()
+            items = [
+                item
+                for item in items
+                if needle in (item["video_title"] or "").lower()
+                or needle in (item["text"] or "").lower()
+                or needle in (item["video_id"] or "").lower()
+            ]
+        offset = max(0, int(offset or 0))
+        return items[offset : offset + max(1, int(limit))]
+
+    def history_stats(self, days: int = 7) -> dict[str, Any]:
+        """대시보드 상단·기록 탭에 쓰는 집계. 오늘/최근 N일/프로필별 성과."""
+        now = datetime.now(timezone.utc)
+        today = now.astimezone(KST).date()
+        cutoff = (now - timedelta(days=max(1, days) - 1)).astimezone(KST).date()
+        rows = self._all_history_rows(limit=5000)
+        items = [self._history_item(row) for row in rows]
+
+        def day_of(item: dict[str, Any]) -> str:
+            return item["posted_date"] or item["created_date"]
+
+        success = [item for item in items if item["status"] == "success"]
+        failed = [item for item in items if item["status"] == "failed"]
+        pending = [item for item in items if item["status"] == "pending"]
+        today_success = [item for item in success if day_of(item) == today.isoformat()]
+        recent = [item for item in items if day_of(item) >= cutoff.isoformat()]
+        recent_success = [item for item in recent if item["status"] == "success"]
+
+        by_day: list[dict[str, Any]] = []
+        for index in range(max(1, days) - 1, -1, -1):
+            day = (now - timedelta(days=index)).astimezone(KST).date()
+            day_items = [item for item in items if day_of(item) == day.isoformat()]
+            by_day.append(
+                {
+                    "date": day.isoformat(),
+                    "label": f"{day.month}/{day.day}",
+                    "success": sum(1 for item in day_items if item["status"] == "success"),
+                    "failed": sum(1 for item in day_items if item["status"] == "failed"),
+                    "total": len(day_items),
+                }
             )
-            item["url"] = f"https://www.youtube.com/watch?v={row['video_id']}"
-            out.append(item)
-        return out
+
+        by_profile: dict[str, dict[str, Any]] = {}
+        for item in items:
+            name = item["profile"] or "미지정"
+            bucket = by_profile.setdefault(
+                name, {"name": name, "total": 0, "success": 0, "failed": 0, "today": 0, "last_at": ""}
+            )
+            bucket["total"] += 1
+            if item["status"] == "success":
+                bucket["success"] += 1
+                if day_of(item) == today.isoformat():
+                    bucket["today"] += 1
+            elif item["status"] == "failed":
+                bucket["failed"] += 1
+            if not bucket["last_at"] or item["created_at"] > bucket["last_at"]:
+                bucket["last_at"] = item["created_at"]
+
+        attempted = len(success) + len(failed)
+        return {
+            "days": max(1, days),
+            "total": len(items),
+            "success": len(success),
+            "failed": len(failed),
+            "pending": len(pending),
+            "today": len(today_success),
+            "recent_total": len(recent),
+            "recent_success": len(recent_success),
+            "success_rate": round(len(success) / attempted * 100) if attempted else 0,
+            "by_day": by_day,
+            "by_profile": sorted(by_profile.values(), key=lambda p: -p["total"]),
+            "avg_chars": round(sum(len(item["text"] or "") for item in success) / len(success)) if success else 0,
+        }
 
     # ── 영상 캐시 ────────────────────────────────────────
     def put_video(self, video_id: str, payload: dict[str, Any]) -> None:

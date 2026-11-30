@@ -3,283 +3,491 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>JG 유튜브 댓글 에이전트</title>
+<title>댓글 스튜디오 · JG</title>
 <link rel="stylesheet" href="/static/styles.css" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f766e'/><text x='16' y='22' font-size='14' font-family='Arial' fill='white' text-anchor='middle'>JG</text></svg>" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23c2410c'/><text x='16' y='22' font-size='13' font-family='Arial' fill='white' text-anchor='middle'>JG</text></svg>" />
 </head>
 <body>
+<div class="app">
 
-<header class="topbar">
-  <div class="brand">
-    <div class="mark">JG</div>
-    <div class="brand-text">
-      <h1>유튜브 댓글 에이전트</h1>
-      <p>영상 고르기 → 고민 한 줄 → 운명원 유도 댓글 → 크롬 프로필로 실제 게시</p>
-    </div>
-  </div>
-  <div class="topbar-right">
-    <div class="meter" title="오늘 성공한 댓글 수 / 하루 상한">
-      <span class="meter-label">오늘 게시</span>
-      <b id="todayCount">0</b><span class="meter-sep">/</span><span id="dailyMax">10</span>
-    </div>
-    <div class="chip" id="aiChip" title="AI 초안 사용 가능 여부">AI 확인 중</div>
-    <button class="btn ghost" id="btnSettings">설정</button>
-  </div>
-</header>
+  <!-- ── 상단 바 ─────────────────────────────────────────── -->
+  <header class="topbar">
+    <a class="brand" href="#/work">
+      <span class="brand-mark">JG</span>
+      <span class="brand-text">
+        <strong>댓글 스튜디오</strong>
+        <small>운명원 · 유튜브 에이전트</small>
+      </span>
+    </a>
 
-<main class="grid">
+    <nav class="tabs" aria-label="화면">
+      <a class="tab active" href="#/work" data-view="work">작업</a>
+      <a class="tab" href="#/history" data-view="history">실행 기록<span class="tab-badge" id="historyBadge">0</span></a>
+      <a class="tab" href="#/settings" data-view="settings">설정</a>
+    </nav>
 
-  <!-- ① 영상 불러오기 -->
-  <section class="panel" id="panel1">
-    <div class="panel-head">
-      <div class="panel-no">1</div>
-      <div>
-        <h2>영상 불러오기</h2>
-        <p>최신 연애 관련 영상을 최신순으로 가져옵니다.</p>
+    <div class="top-actions">
+      <div class="today-meter" id="todayMeter" title="오늘 성공한 댓글 / 하루 상한">
+        <span class="today-label">오늘</span>
+        <span class="today-count"><b id="todayCount">0</b><i>/</i><span id="dailyMax">10</span></span>
+        <span class="today-track"><i id="todayBar"></i></span>
       </div>
+      <div class="account-stack" id="accountStack" title="크롬 프로필"></div>
+      <button class="icon-btn" id="btnAddProfile" title="프로필 추가" aria-label="프로필 추가">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSettings" title="설정" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H10a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V10a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
     </div>
+  </header>
 
-    <div class="row">
-      <input id="keyword" class="input" value="연애" aria-label="검색어" />
-      <select id="limit" class="input select" aria-label="개수">
-        <option value="8">8개</option>
-        <option value="12" selected>12개</option>
-        <option value="20">20개</option>
-      </select>
-      <button class="btn primary" id="btnSearch">영상 불러오기</button>
-    </div>
-
-    <button class="btn accent wide" id="btnFresh" title="조회수 1,000~5,000 · 시간당 150회 이상">
-      <span class="spark">▲</span> '연애' 키워드 뜨기 직전 영상 찾기
-    </button>
-    <p class="hint" id="freshHint">조회수 1,000~5,000 · 시간당 조회수 150 이상 · 조건 통과 영상은 초안까지</p>
-
-    <div class="row url-row">
-      <input id="videoUrl" class="input" placeholder="영상 링크 직접 입력 (youtu.be/…)" aria-label="영상 링크" />
-      <button class="btn ghost" id="btnUrl">불러오기</button>
-    </div>
-
-    <div class="list-head">
-      <span id="listTitle">영상 목록</span>
-      <span class="muted" id="listMeta"></span>
-    </div>
-    <div class="video-list" id="videoList">
-      <div class="empty">
-        <p>아직 불러온 영상이 없습니다.</p>
-        <p class="muted">[영상 불러오기]를 누르면 최신 연애 영상이 여기에 나옵니다.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- ② 영상 선택 & AI 초안 -->
-  <section class="panel" id="panel2">
-    <div class="panel-head">
-      <div class="panel-no">2</div>
-      <div>
-        <h2>영상 선택 &amp; AI 초안</h2>
-        <p>자막·설명·인기 댓글을 읽고 고민 한 줄과 댓글 초안을 만듭니다.</p>
-      </div>
-    </div>
-
-    <div class="empty" id="draftEmpty">
-      <p>왼쪽에서 영상을 고르면</p>
-      <p class="muted">영상 속 고민 한 줄과 '운명원' 연애 사주 유도 댓글 초안이 여기에 나옵니다.</p>
-    </div>
-
-    <div id="draftBody" class="hidden">
-      <div class="selected" id="selectedCard"></div>
-
-      <div class="context-row">
-        <span class="tag" id="tagTranscript">자막</span>
-        <span class="tag" id="tagComments">댓글</span>
-        <span class="tag" id="tagAI">로컬 생성</span>
+  <!-- ── 작업 ────────────────────────────────────────────── -->
+  <main class="view" id="view-work">
+    <section class="rail">
+      <div class="rail-head">
+        <span class="eyebrow">STEP 1</span>
+        <h2>영상 찾기</h2>
+        <p>연애 영상을 불러오고, 댓글을 달 영상을 고르세요.</p>
       </div>
 
-      <div class="concern">
-        <div class="label">영상 속 고민 한 줄</div>
-        <p id="concernText">—</p>
+      <div class="search-row">
+        <input id="keyword" class="input" value="연애" aria-label="검색어" />
+        <button class="btn btn-dark" id="btnSearch">불러오기</button>
       </div>
 
-      <details class="comments-box" id="commentsBox">
-        <summary>인기 댓글 <span id="commentsCount">0</span>개 보기</summary>
-        <ul id="commentsList"></ul>
-      </details>
-
-      <div class="draft-head">
-        <div class="label">댓글 초안</div>
-        <div class="counter"><span id="charCount">0</span> / <span id="charMax">120</span>자</div>
-      </div>
-      <textarea id="draftText" class="textarea" rows="5" placeholder="초안이 여기에 생성됩니다. 직접 고쳐도 됩니다."></textarea>
-
-      <div class="row tight">
-        <button class="btn primary" id="btnGenerate">다시 생성</button>
-        <select id="provider" class="input select" aria-label="초안 생성 방식">
-          <option value="">자동</option>
-          <option value="openai">OpenAI</option>
-          <option value="gemini">Gemini</option>
-          <option value="local">로컬 생성기</option>
+      <div class="quick-row">
+        <button class="quick-btn" id="btnFresh" title="조회수 1,000~5,000 · 시간당 150회 이상 · 72시간 이내">
+          <span class="quick-spark">▲</span> 뜨기 직전
+        </button>
+        <button class="quick-btn" id="btnUrlToggle">링크로 추가</button>
+        <select id="limit" class="quick-select" aria-label="개수">
+          <option value="12" selected>12개</option>
+          <option value="20">20개</option>
+          <option value="30">30개</option>
         </select>
       </div>
 
-      <div class="checks" id="checks"></div>
-      <div class="notes" id="notes"></div>
-
-      <div class="keyline hidden" id="keyline">
-        <input id="aiKey" class="input" type="password" placeholder="AI API 키 (OpenAI 또는 Gemini)" />
-        <button class="btn ghost" id="btnSaveKey">키 저장</button>
+      <div class="url-row hidden" id="urlRow">
+        <input id="videoUrl" class="input" placeholder="youtu.be/… 또는 watch?v=…" aria-label="영상 링크" />
+        <button class="btn btn-ghost" id="btnUrl">확인</button>
       </div>
-    </div>
-  </section>
 
-  <!-- ③ 댓글 달기 -->
-  <section class="panel" id="panel3">
-    <div class="panel-head">
-      <div class="panel-no">3</div>
+      <div class="list-meta">
+        <span id="listTitle">최신 영상</span>
+        <span id="listMeta" class="muted"></span>
+      </div>
+      <div class="video-list" id="videoList">
+        <div class="empty-state">
+          <div class="empty-icon">▶</div>
+          <p>아직 불러온 영상이 없어요.</p>
+          <span>[불러오기]를 누르면 최신 연애 영상이 여기에 쌓입니다.</span>
+        </div>
+      </div>
+      <div class="rail-foot">
+        <span class="dot-ok"></span> 영상당 댓글 1개 · 오늘 <b id="railToday">0</b>/<b id="railMax">10</b>
+      </div>
+    </section>
+
+    <section class="studio">
+      <!-- 빈 상태 -->
+      <div class="studio-empty" id="studioEmpty">
+        <div class="empty-illustration">
+          <span class="ring ring-1"></span>
+          <span class="ring ring-2"></span>
+          <span class="empty-glyph">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3.5c.5 3.6 2.4 5.5 6 6-3.6.5-5.5 2.4-6 6-.5-3.6-2.4-5.5-6-6 3.6-.5 5.5-2.4 6-6Z" />
+              <path d="M18.5 15.5c.25 1.7 1.15 2.6 2.85 2.85-1.7.25-2.6 1.15-2.85 2.85-.25-1.7-1.15-2.6-2.85-2.85 1.7-.25 2.6-1.15 2.85-2.85Z" />
+            </svg>
+          </span>
+        </div>
+        <h1>영상을 고르면<br />초안 작업대가 열립니다</h1>
+        <p>영상 속 고민을 한 줄로 정리하고,<br />사람이 쓴 것처럼 보이는 댓글을 다듬은 뒤<br />계정을 골라 바로 게시하세요.</p>
+        <ol class="flow-steps">
+          <li><b>1</b><span>영상 선택</span></li>
+          <li><b>2</b><span>초안 다듬기</span></li>
+          <li><b>3</b><span>계정으로 게시</span></li>
+        </ol>
+      </div>
+
+      <!-- 작업대 -->
+      <div class="studio-body hidden" id="studioBody">
+        <header class="video-strip">
+          <img id="videoStripThumb" alt="" />
+          <div class="video-strip-text">
+            <div class="video-strip-title" id="videoStripTitle">—</div>
+            <div class="video-strip-meta" id="videoStripMeta">—</div>
+          </div>
+          <a class="video-strip-link" id="videoStripLink" href="#" target="_blank" rel="noreferrer">유튜브 ↗</a>
+        </header>
+
+        <div class="account-bar">
+          <div class="account-bar-label">이 댓글을 쓸 계정</div>
+          <div class="account-chips" id="accountStrip"></div>
+          <button class="btn btn-ghost btn-sm" id="btnAllDrafts" title="계정마다 말투가 다른 초안을 한 번에 만듭니다">
+            계정별 초안 만들기
+          </button>
+        </div>
+
+        <div class="studio-grid">
+          <div class="editor-col">
+            <div class="concern-card">
+              <div class="section-kicker">영상 속 고민</div>
+              <p id="concernText">영상 내용을 읽는 중…</p>
+              <div class="context-tags" id="contextTags"></div>
+            </div>
+
+            <div class="draft-card">
+              <div class="draft-head">
+                <div>
+                  <div class="section-kicker">댓글 초안</div>
+                  <div class="draft-meta">
+                    <span class="provider-chip" id="providerChip">로컬 생성</span>
+                    <span class="persona-chip hidden" id="personaChip"></span>
+                  </div>
+                </div>
+                <div class="char-box" id="charBox">
+                  <b id="charCount">0</b><span>/ <i id="charMax">120</i></span>
+                </div>
+              </div>
+
+              <div class="draft-loading hidden" id="draftLoading">
+                <span class="spinner"></span>
+                <span id="draftLoadingText">초안을 쓰는 중…</span>
+              </div>
+
+              <textarea id="draftText" class="draft-textarea" rows="5" placeholder="영상을 고르면 이 영상만의 댓글 초안이 여기에 나옵니다. 직접 고쳐도 됩니다."></textarea>
+
+              <div class="tone-row" id="toneRow">
+                <button class="tone" data-tone="natural">더 자연스럽게</button>
+                <button class="tone" data-tone="short">짧게</button>
+                <button class="tone" data-tone="casual">반말로</button>
+                <button class="tone" data-tone="formal">존댓말로</button>
+                <button class="tone" data-tone="calm">과장 빼기</button>
+              </div>
+
+              <div class="draft-actions">
+                <div class="draft-actions-left">
+                  <button class="btn btn-ghost btn-sm" id="btnGenerate">새로 쓰기</button>
+                  <button class="btn btn-ghost btn-sm" id="btnVariants">3안 비교</button>
+                </div>
+                <button class="btn btn-accent" id="btnRefine">
+                  <span class="sparkle">✦</span> AI로 사람처럼 다듬기
+                </button>
+              </div>
+              <div class="refine-pop hidden" id="refinePop">
+                <div class="refine-pop-head">어떻게 다듬을까요?</div>
+                <div class="refine-options">
+                  <button data-refine="결론적으로·첫째 같은 설명문 말투를 걷어내고, 친구에게 말하듯 자연스럽게 다듬어 주세요.">AI 티 걷어내기</button>
+                  <button data-refine="원문의 장면은 유지하고, 40~70자 정도로 짧고 힘 있게 줄여 주세요.">짧고 힘 있게</button>
+                  <button data-refine="원문의 뜻은 유지하되, 20대가 친구에게 말하듯 반말로 바꿔 주세요.">반말로 바꾸기</button>
+                  <button data-refine="원문의 뜻은 유지하되, 차분한 존댓말로 바꿔 주세요.">존댓말로 바꾸기</button>
+                  <button data-refine="과장된 표현과 감탄을 줄이고, 담담하게 말하듯 다듬어 주세요.">담담하게</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="checks-card">
+              <div class="checks-head">
+                <div>
+                  <div class="section-kicker">게시 전 체크</div>
+                  <div class="checks-summary" id="checkSummary">초안을 입력하면 자동으로 검사합니다.</div>
+                </div>
+                <div class="human-meter" id="humanMeter">
+                  <div class="human-top">
+                    <span>사람처럼 보이는 정도</span>
+                    <b id="humanScore">—</b>
+                  </div>
+                  <div class="human-track"><i id="humanBar"></i></div>
+                  <div class="human-label" id="humanLabel">대기 중</div>
+                </div>
+              </div>
+              <div class="check-grid" id="checks"></div>
+              <div class="human-notes hidden" id="humanNotes"></div>
+            </div>
+          </div>
+
+          <aside class="context-col">
+            <div class="context-card">
+              <div class="context-head">
+                <div>
+                  <div class="section-kicker">영상 맥락</div>
+                  <div class="context-sub" id="contextSub">자막과 인기 댓글을 읽고 초안에 반영합니다.</div>
+                </div>
+              </div>
+              <div class="ctx-tabs">
+                <button class="ctx-tab active" data-ctx="comments">인기 댓글 <span id="commentsCount">0</span></button>
+                <button class="ctx-tab" data-ctx="transcript">자막</button>
+              </div>
+              <div class="ctx-body" id="ctxComments">
+                <ul class="comment-list" id="commentsList"></ul>
+              </div>
+              <div class="ctx-body hidden" id="ctxTranscript">
+                <p class="transcript-text" id="transcriptBox">자막이 없으면 제목·설명으로 초안을 만듭니다.</p>
+              </div>
+            </div>
+
+            <div class="context-card">
+              <div class="context-head">
+                <div>
+                  <div class="section-kicker">이 영상만의 소재</div>
+                  <div class="context-sub">초안에 하나 이상 넣으면 통과됩니다.</div>
+                </div>
+              </div>
+              <div class="anchor-cloud" id="anchorCloud"></div>
+            </div>
+
+            <div class="tip-card">
+              <b>사람처럼 보이는 팁</b>
+              <ul>
+                <li>영상의 한 장면을 콕 집어 말하기</li>
+                <li>완벽한 문장보다 한 번 끊어 쓰기</li>
+                <li>운명원은 마지막에 한 번만</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+
+        <div class="publish-bar" id="publishBar">
+          <div class="publish-who">
+            <span class="avatar avatar-lg" id="publishAvatar">1</span>
+            <div>
+              <b id="publishAccount">유튜브1</b>
+              <span id="publishHint">초안이 규칙을 통과하면 게시할 수 있어요.</span>
+            </div>
+          </div>
+          <div class="publish-actions">
+            <span class="rule-mini" id="ruleMini">오늘 0 / 10</span>
+            <button class="btn btn-publish" id="btnPost" disabled>댓글 달기</button>
+          </div>
+        </div>
+
+        <div class="progress-card hidden" id="progressCard">
+          <div class="progress-head">
+            <div class="progress-title" id="progressMsg">대기 중</div>
+            <div class="progress-pct" id="progressPct">0%</div>
+          </div>
+          <div class="progress-track"><i id="progressBar"></i></div>
+          <ol class="steps" id="steps"></ol>
+          <div class="post-result hidden" id="postResult"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ── 실행 기록 ───────────────────────────────────────── -->
+  <main class="view hidden" id="view-history">
+    <div class="page-head">
       <div>
-        <h2>댓글 달기</h2>
-        <p>크롬 프로필이 열리고, 한 글자씩 입력한 뒤 게시·확인까지 화면에 보입니다.</p>
+        <span class="eyebrow">LOG</span>
+        <h1>실행 기록</h1>
+        <p>어느 영상에 · 어느 계정으로 · 무슨 댓글을 · 성공했는지 시간순으로 자동 기록됩니다.</p>
+      </div>
+      <div class="page-head-actions">
+        <span class="live-pill" id="historyLive"><i></i> 자동 갱신</span>
+        <button class="btn btn-ghost btn-sm" id="historyRefresh">새로고침</button>
+        <button class="btn btn-dark btn-sm" id="btnExport">CSV 내보내기</button>
       </div>
     </div>
 
-    <div class="label-row">
-      <span class="label">크롬 프로필</span>
-      <div class="label-actions">
-        <button class="btn ghost small" id="btnRefreshProfiles" title="로그인 후 창을 닫고 이 버튼을 눌러 상태를 갱신합니다">새로고침</button>
-        <label class="switch">
-          <input type="checkbox" id="autoRotate" checked />
-          <span>영상마다 자동 배정</span>
-        </label>
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="history-panel">
+      <div class="filter-bar">
+        <div class="seg" id="periodSeg">
+          <button data-days="0" class="active">전체</button>
+          <button data-days="1">오늘</button>
+          <button data-days="7">7일</button>
+          <button data-days="30">30일</button>
+        </div>
+        <select id="filterStatus" class="input filter-select" aria-label="결과">
+          <option value="">모든 결과</option>
+          <option value="success">성공</option>
+          <option value="failed">실패</option>
+          <option value="pending">진행중</option>
+        </select>
+        <select id="filterProfile" class="input filter-select" aria-label="프로필">
+          <option value="">모든 계정</option>
+        </select>
+        <input id="filterQ" class="input filter-search" placeholder="영상·댓글 검색" aria-label="검색" />
+      </div>
+      <div class="history-list" id="historyList"></div>
+    </div>
+  </main>
+
+  <!-- ── 설정 ────────────────────────────────────────────── -->
+  <main class="view hidden" id="view-settings">
+    <div class="page-head">
+      <div>
+        <span class="eyebrow">SETTINGS</span>
+        <h1>설정</h1>
+        <p>계정(크롬 프로필)과 운영 규칙, AI 키를 관리합니다.</p>
       </div>
     </div>
-    <p class="hint profile-hint">
-      <b>[창 열기(로그인)]</b>을 누르면 이 프로필 전용 크롬 창이 열립니다. 뜬 창에서 유튜브에 한 번만 로그인하고
-      <b>창을 닫은 뒤 [새로고침]</b>을 누르면, 그 로그인이 게시할 때까지 그대로 유지됩니다.
-    </p>
-    <div class="profiles" id="profiles"></div>
 
-    <div class="rulebox">
-      <div><span class="dot-ok"></span> 영상당 댓글 1개</div>
-      <div><span class="dot-ok"></span> 하루 <b id="ruleDaily">10</b>개 상한 · 오늘 <b id="ruleToday">0</b>개</div>
-      <div id="ruleDup" class="hidden warn">이미 이 영상에 댓글을 달았습니다.</div>
+    <div class="settings-grid">
+      <div class="settings-main">
+        <section class="settings-card">
+          <div class="settings-head">
+            <div>
+              <h2>크롬 프로필</h2>
+              <p>계정마다 말투(페르소나)를 정해 두면 초안이 서로 다르게 만들어집니다.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnRefreshProfiles">상태 새로고침</button>
+          </div>
+          <div class="settings-profiles" id="settingsProfiles"></div>
+          <div class="add-profile-box">
+            <div class="add-profile-title">프로필 추가</div>
+            <div class="add-profile-row">
+              <input id="newProfileName" class="input" placeholder="이름 (예: 유튜브4)" />
+              <input id="newProfilePersona" class="input" placeholder="말투 (예: 20대 후반 직장인, 담담한 존댓말)" />
+              <button class="btn btn-dark" id="btnAddProfileSettings">추가</button>
+            </div>
+            <label class="check-line"><input type="checkbox" id="newProfileOpen" checked /> 추가하면서 바로 로그인 창 열기</label>
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <div class="settings-head">
+            <div>
+              <h2>AI 초안</h2>
+              <p>키를 넣으면 초안 생성과 '사람처럼 다듬기'가 더 자연스러워집니다. 키는 이 PC 밖으로 나가지 않습니다.</p>
+            </div>
+            <span class="key-badge" id="keyStatus">확인 중</span>
+          </div>
+          <div class="field-grid">
+            <label>기본 AI
+              <select id="setAiProvider" class="input">
+                <option value="">자동 (키가 있는 쪽)</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="local">로컬 생성기</option>
+              </select>
+            </label>
+            <label>한 글자 입력 간격 (ms)
+              <input type="number" id="setTyping" class="input" min="0" max="500" />
+            </label>
+          </div>
+          <div class="key-grid">
+            <label>OpenAI
+              <input type="password" id="keyOpenai" class="input" placeholder="sk-…" autocomplete="off" />
+            </label>
+            <label>Gemini
+              <input type="password" id="keyGemini" class="input" placeholder="AIza…" autocomplete="off" />
+            </label>
+            <label>YouTube Data API (선택)
+              <input type="password" id="keyYoutube" class="input" placeholder="AIza…" autocomplete="off" />
+            </label>
+          </div>
+          <div class="settings-foot">
+            <label class="check-line"><input type="checkbox" id="persistKeys" /> .env 에 저장</label>
+            <button class="btn btn-dark btn-sm" id="btnSaveKeys">키 적용</button>
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <div class="settings-head">
+            <div>
+              <h2>운영 규칙</h2>
+              <p>영상당 1개·하루 상한·글자수는 코드가 강제합니다. 화면에서 바꿔도 게시 직전에 다시 검사합니다.</p>
+            </div>
+            <span class="saved-note" id="rulesSaved"></span>
+          </div>
+          <div class="field-grid">
+            <label>하루 게시 상한
+              <input type="number" id="setDailyMax" class="input" min="1" max="100" />
+            </label>
+            <label>댓글 최소 글자수
+              <input type="number" id="setMinChars" class="input" min="10" max="200" />
+            </label>
+            <label>댓글 최대 글자수
+              <input type="number" id="setMaxChars" class="input" min="20" max="300" />
+            </label>
+            <label>yt-dlp 크롬 쿠키
+              <select id="setCookies" class="input">
+                <option value="">사용 안 함</option>
+                <option value="chrome">chrome (권장)</option>
+                <option value="edge">edge</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-foot">
+            <span class="muted">설정 파일: <code id="configPath">—</code></span>
+            <button class="btn btn-dark btn-sm" id="btnSaveRules">규칙 저장</button>
+          </div>
+        </section>
+      </div>
+
+      <aside class="settings-side">
+        <div class="side-card">
+          <h3>처음 한 번만</h3>
+          <ol>
+            <li>프로필 카드의 <b>[창 열기]</b>를 누릅니다.</li>
+            <li>뜬 크롬에서 유튜브에 로그인합니다.</li>
+            <li>창을 닫고 <b>[상태 새로고침]</b>을 누릅니다.</li>
+          </ol>
+          <p>이후 게시할 때 같은 로그인으로 크롬이 열립니다. 게시 중에는 그 프로필 창을 닫아 두세요.</p>
+        </div>
+        <div class="side-card">
+          <h3>계정마다 다른 댓글</h3>
+          <p>프로필마다 페르소나(나이·상황·말투)를 적어 두면, 같은 영상이라도 계정별로 다른 문장이 만들어집니다.</p>
+          <p class="muted">예: “20대 후반 직장인, 담담한 존댓말” / “30대 초반, 툴툴대는 반말”</p>
+        </div>
+        <div class="side-card">
+          <h3>안전선</h3>
+          <ul>
+            <li>영상당 댓글 1개</li>
+            <li>하루 상한 (기본 10개)</li>
+            <li>링크·해시태그·이용 후기 사칭 금지</li>
+            <li>게시 직전 서버에서 한 번 더 검사</li>
+          </ul>
+        </div>
+      </aside>
     </div>
+  </main>
 
-    <div class="post-target" id="postTarget">영상을 먼저 선택하세요.</div>
+</div>
 
-    <button class="btn cta" id="btnPost" disabled>댓글 달기</button>
-    <p class="hint" id="postHint">영상을 선택하고 초안이 규칙을 통과하면 버튼이 켜집니다.</p>
-
-    <div class="progress-wrap hidden" id="progressWrap">
-      <div class="progress"><div class="bar" id="progressBar"></div></div>
-      <div class="progress-msg" id="progressMsg">대기 중</div>
-      <ol class="steps" id="steps"></ol>
-      <div class="result hidden" id="postResult"></div>
-    </div>
-  </section>
-</main>
-
-<!-- 실행 기록 -->
-<section class="records">
-  <div class="records-head">
-    <h2>실행 기록</h2>
-    <div class="records-actions">
-      <span class="muted" id="recordsMeta"></span>
-      <button class="btn ghost small" id="btnRefreshHistory">새로고침</button>
-    </div>
-  </div>
-  <div class="table-wrap">
-    <table class="table">
-      <thead>
-        <tr>
-          <th style="width:120px">시각</th>
-          <th>영상</th>
-          <th style="width:88px">프로필</th>
-          <th>댓글</th>
-          <th style="width:86px">결과</th>
-          <th style="width:74px">확인</th>
-        </tr>
-      </thead>
-      <tbody id="historyBody">
-        <tr><td colspan="6" class="empty-cell">아직 기록이 없습니다.</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<!-- 설정 -->
-<dialog id="settingsDialog">
-  <form method="dialog" class="dialog-body" id="settingsForm">
+<!-- 프로필 추가 -->
+<dialog id="profileDialog" class="dialog">
+  <form method="dialog" class="dialog-body" id="profileForm">
     <div class="dialog-head">
-      <h2>설정</h2>
-      <button class="btn ghost small" value="close">닫기</button>
-    </div>
-
-    <div class="field-grid">
-      <label>하루 게시 상한
-        <input type="number" id="setDailyMax" min="1" max="100" class="input" />
-      </label>
-      <label>댓글 글자수 (최소)
-        <input type="number" id="setMinChars" min="10" max="200" class="input" />
-      </label>
-      <label>댓글 글자수 (최대)
-        <input type="number" id="setMaxChars" min="20" max="300" class="input" />
-      </label>
-      <label>한 글자 입력 간격 (ms)
-        <input type="number" id="setTyping" min="0" max="500" class="input" />
-      </label>
-    </div>
-
-    <div class="field-grid">
-      <label>기본 AI
-        <select id="setAiProvider" class="input select">
-          <option value="">자동 (키 있는 쪽)</option>
-          <option value="openai">OpenAI</option>
-          <option value="gemini">Gemini</option>
-          <option value="local">로컬 생성기</option>
-        </select>
-      </label>
-      <label>yt-dlp 크롬 쿠키
-        <select id="setCookies" class="input select">
-          <option value="">사용 안 함</option>
-          <option value="chrome">chrome (권장)</option>
-          <option value="edge">edge</option>
-        </select>
-      </label>
-    </div>
-
-    <div class="keys">
-      <div class="label">API 키 — 입력하면 이 PC 메모리에만 보관하고, '저장'을 체크하면 .env 에 남깁니다.</div>
-      <label>OpenAI
-        <input type="password" id="keyOpenai" class="input" placeholder="sk-…" autocomplete="off" />
-      </label>
-      <label>Gemini
-        <input type="password" id="keyGemini" class="input" placeholder="AIza…" autocomplete="off" />
-      </label>
-      <label>YouTube Data API (선택)
-        <input type="password" id="keyYoutube" class="input" placeholder="AIza…" autocomplete="off" />
-      </label>
-      <label class="row tight">
-        <span><input type="checkbox" id="persistKeys" /> .env 에 저장</span>
-        <span class="muted" id="keyStatus"></span>
-      </label>
-      <div class="row tight">
-        <button class="btn ghost small" id="btnSaveKeys" type="button">키 적용</button>
+      <div>
+        <h2>프로필 추가</h2>
+        <p>새 크롬 계정을 하나 더 붙입니다.</p>
       </div>
+      <button class="icon-btn" value="close" aria-label="닫기">×</button>
     </div>
-
-    <div class="info">
-      <p><b>크롬 프로필</b> — ③에서 <b>[창 열기(로그인)]</b>을 누르면 <b>유튜브1·2·3</b> 각각의 전용 크롬 창이 열립니다.
-        그 창에서 유튜브에 로그인한 뒤 창을 닫으면, 게시할 때도 그 로그인이 그대로 쓰입니다.
-        (기본 크롬 프로필을 가져오려면 <b>[복사]</b>를 쓰되, Windows 에서는 로그인이 풀릴 수 있습니다.)</p>
-      <p class="muted" id="configPath"></p>
-    </div>
-
+    <label class="field">이름
+      <input id="profileName" class="input" placeholder="유튜브4" />
+    </label>
+    <label class="field">말투·페르소나
+      <input id="profilePersona" class="input" placeholder="예: 20대 후반 직장인, 담담한 존댓말" />
+    </label>
+    <label class="check-line"><input type="checkbox" id="profileOpen" checked /> 추가하면서 바로 로그인 창 열기</label>
     <div class="dialog-foot">
-      <span class="muted" id="settingsSaved"></span>
-      <button class="btn primary" id="btnSaveSettings" value="save">저장</button>
+      <span class="muted" id="profileDialogMsg"></span>
+      <button class="btn btn-dark" id="btnCreateProfile">추가하기</button>
     </div>
   </form>
 </dialog>
 
+<!-- 3안 비교 -->
+<dialog id="variantDialog" class="dialog dialog-wide">
+  <div class="dialog-body">
+    <div class="dialog-head">
+      <div>
+        <h2>초안 3안 비교</h2>
+        <p id="variantMeta">같은 영상에 쓸 서로 다른 문장입니다. 마음에 드는 안을 고르세요.</p>
+      </div>
+      <button class="icon-btn" id="btnCloseVariants" aria-label="닫기">×</button>
+    </div>
+    <div class="variant-list" id="variantList"></div>
+  </div>
+</dialog>
+
+<div class="toast-wrap" id="toastWrap"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

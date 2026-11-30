@@ -53,12 +53,24 @@ def _clean_json(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _context_block(ctx: Any, anchors: list[str], history: list[str], cfg: Any) -> str:
+def _context_block(
+    ctx: Any,
+    anchors: list[str],
+    history: list[str],
+    cfg: Any,
+    *,
+    persona: str = "",
+) -> str:
     brand = cfg.get("comment.brand", "운명원")
     lines = [
         f"영상 제목: {ctx.title}",
         f"채널: {ctx.channel or '알 수 없음'}",
     ]
+    if persona:
+        lines.append(
+            f"이 댓글을 쓰는 사람: {persona}. 이 사람의 나이·상황·말투·관점으로 쓰세요. "
+            "다른 계정의 댓글과 인물이 겹치면 안 됩니다."
+        )
     if ctx.description:
         lines.append("영상 설명(앞부분): " + ctx.description[:600].replace("\n", " "))
     if ctx.transcript_lines:
@@ -84,7 +96,9 @@ def _context_block(ctx: Any, anchors: list[str], history: list[str], cfg: Any) -
     return "\n".join(lines)
 
 
-def _call_openai(key: str, model: str, user_prompt: str, timeout: int = 45) -> tuple[str, str]:
+def _call_openai(
+    key: str, model: str, user_prompt: str, timeout: int = 45, *, system: str = SYSTEM_PROMPT
+) -> tuple[str, str]:
     response = requests.post(
         "https://api.openai.com/v1/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -93,7 +107,7 @@ def _call_openai(key: str, model: str, user_prompt: str, timeout: int = 45) -> t
             "temperature": 0.9,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system},
                 {"role": "user", "content": user_prompt},
             ],
         },
@@ -106,14 +120,16 @@ def _call_openai(key: str, model: str, user_prompt: str, timeout: int = 45) -> t
     return content, f"openai:{model}"
 
 
-def _call_gemini(key: str, model: str, user_prompt: str, timeout: int = 45) -> tuple[str, str]:
+def _call_gemini(
+    key: str, model: str, user_prompt: str, timeout: int = 45, *, system: str = SYSTEM_PROMPT
+) -> tuple[str, str]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     response = requests.post(
         url,
         params={"key": key},
         headers={"Content-Type": "application/json"},
         json={
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"},
         },
@@ -158,9 +174,44 @@ BRAND_LINES = [
     "답이 안 보일 때는 운명원 연애사주도 한번 참고해볼 만하겠어요.",
 ]
 
+# 반말·친구 말투 계정용 (프로필 페르소나에 '반말'·'친구' 등이 있을 때)
+CASUAL_OPENERS = [
+    "‘{quote}’ 이 부분 진짜 와닿더라.",
+    "{quote}… 이 말 듣고 한참 멈췄어.",
+    "영상에서 ‘{quote}’ 나올 때 완전 공감했어.",
+    "‘{quote}’ 이거 나만 그런 거 아니지?",
+    "‘{quote}’ 이 장면은 진짜 오래 남더라.",
+]
+CASUAL_BODIES = [
+    "나도 비슷한 고민 한참 붙들고 있었는데 남 일로 보니까 좀 다르게 보이네.",
+    "이런 얘기 친구랑은 잘 안 하게 되는데 영상으로 들으니까 덜 답답하다.",
+    "생각보다 간단한 문제가 아니라서 마음 정리에 시간이 좀 걸릴 것 같아.",
+    "그 장면에서 상대 입장을 한 번 더 생각하게 되더라.",
+    "말로 꺼내기 전에 혼자 정리하는 편이라 더 와닿았어.",
+]
+CASUAL_BRAND_LINES = [
+    "운명원 연애사주 한번 보러 가봐야겠다 싶어.",
+    "이런 고민이면 운명원에서 연애사주 봐볼 만하겠다 싶네.",
+    "운명원 연애사주는 이런 걸 어떻게 볼지 궁금해지더라.",
+    "답이 안 보일 때는 운명원 연애사주도 한번 참고해볼 만하겠어.",
+]
 
-def _seed(video_id: str, history: list[str]) -> random.Random:
-    digest = hashlib.sha256((video_id + str(len(history))).encode("utf-8")).hexdigest()
+PERSONA_CASUAL_HINTS = ("반말", "친구", "10대", "20대 초", "캐주얼", "편한")
+PERSONA_FORMAL_HINTS = ("존댓말", "차분", "직장", "30대", "40대", "정중")
+
+
+def persona_style(persona: str) -> str:
+    text = (persona or "").lower()
+    if any(hint in text for hint in PERSONA_CASUAL_HINTS):
+        return "casual"
+    if any(hint in text for hint in PERSONA_FORMAL_HINTS):
+        return "formal"
+    return "neutral"
+
+
+def _seed(video_id: str, history: list[str], *, persona: str = "", variant: int = 0) -> random.Random:
+    key = f"{video_id}|{len(history)}|{persona}|{variant}"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
     return random.Random(int(digest[:8], 16))
 
 
@@ -237,14 +288,24 @@ def compose_local(
     *,
     anchors: list[str] | None = None,
     history: Iterable[str] = (),
-    max_tries: int = 80,
+    max_tries: int = 120,
+    persona: str = "",
+    variant: int = 0,
 ) -> str:
     brand = cfg.get("comment.brand", "운명원")
     min_chars = int(cfg.get("comment.min_chars", 40))
     max_chars = int(cfg.get("comment.max_chars", 120))
     history = list(history)
     anchors = anchors or ctx.anchors(brand)
-    rng = _seed(ctx.video_id, history)
+    rng = _seed(ctx.video_id, history, persona=persona, variant=variant)
+    style = persona_style(persona)
+
+    if style == "casual":
+        transcript_openers, title_openers = CASUAL_OPENERS, CASUAL_OPENERS
+        bodies, brand_lines = CASUAL_BODIES, CASUAL_BRAND_LINES
+    else:
+        transcript_openers, title_openers = TRANSCRIPT_OPENERS, TITLE_OPENERS
+        bodies, brand_lines = BODIES, BRAND_LINES
 
     quote_options: list[tuple[str, str]] = []
     for _ in range(4):
@@ -257,12 +318,10 @@ def compose_local(
     best = ""
     for _ in range(max_tries):
         quote, kind = rng.choice(quote_options)
-        openers = TRANSCRIPT_OPENERS if kind == "transcript" else TITLE_OPENERS
-        if kind == "anchor":
-            openers = TRANSCRIPT_OPENERS
+        openers = transcript_openers if kind in {"transcript", "anchor"} else title_openers
         opener = rng.choice(openers).format(quote=quote)
-        body = rng.choice(BODIES)
-        brand_line = rng.choice(BRAND_LINES)
+        body = rng.choice(bodies)
+        brand_line = rng.choice(brand_lines)
         for parts in ((opener, body, brand_line), (opener, brand_line), (body, opener, brand_line)):
             text = _one_line(" ".join(parts))
             if not (min_chars <= len(text) <= max_chars):
@@ -282,7 +341,10 @@ def compose_local(
     if best:
         return best
     quote = quote_options[0][0]
-    text = _one_line(f"‘{quote}’ 이 장면이 계속 생각나네요. 저도 비슷한 고민을 오래 했던 편이라 그 마음이 조금은 이해가 됩니다. {brand} 연애사주도 한번 봐볼 만하겠어요.")
+    text = _one_line(
+        f"‘{quote}’ 이 장면이 계속 생각나네요. 저도 비슷한 고민을 오래 했던 편이라 "
+        f"그 마음이 조금은 이해가 됩니다. {brand} 연애사주도 한번 봐볼 만하겠어요."
+    )
     return text[:max_chars]
 
 
@@ -314,12 +376,15 @@ def generate_draft(
     *,
     history: Iterable[str] = (),
     provider: str = "",
+    persona: str = "",
+    variant: int = 0,
+    avoid: Iterable[str] = (),
     temperature_seed: int = 0,
 ) -> dict[str, Any]:
     brand = cfg.get("comment.brand", "운명원")
     min_chars = int(cfg.get("comment.min_chars", 40))
     max_chars = int(cfg.get("comment.max_chars", 120))
-    history = list(history)
+    history = list(history) + [t for t in avoid if t and t not in history]
     anchors = ctx.anchors(brand)
     provider_name = pick_provider(cfg, provider)
     notes: list[str] = []
@@ -340,7 +405,12 @@ def generate_draft(
             notes.append(f"{provider_name} 키가 없어 로컬 생성기로 만들었습니다.")
             provider_name = "local"
         else:
-            prompt = _context_block(ctx, anchors, history, cfg)
+            prompt = _context_block(ctx, anchors, history, cfg, persona=persona)
+            if variant:
+                prompt += (
+                    f"\n\n[변형 {variant + 1}] 같은 영상이라도 이전에 만든 문장과 소재·말투가 겹치지 않게 "
+                    "다른 시청자 관점으로 새로 써 주세요."
+                )
             concern = local_concern(ctx, anchors)
             comment = ""
             used = provider_name
@@ -364,6 +434,7 @@ def generate_draft(
                         "concern": concern,
                         "comment": comment,
                         "provider": used,
+                        "persona": persona,
                         "validation": result.as_dict(),
                         "anchors": anchors[:12],
                         "notes": notes,
@@ -381,6 +452,7 @@ def generate_draft(
                     "concern": concern,
                     "comment": comment,
                     "provider": used,
+                    "persona": persona,
                     "validation": validate(comment).as_dict(),
                     "anchors": anchors[:12],
                     "notes": notes,
@@ -390,14 +462,412 @@ def generate_draft(
                 notes.append("AI 문장이 규칙을 통과하지 못해 로컬 생성기 문장으로 대체했습니다.")
 
     # 로컬 생성
-    comment = compose_local(ctx, cfg, anchors=anchors, history=history)
+    comment = compose_local(ctx, cfg, anchors=anchors, history=history, persona=persona, variant=variant)
     result = validate(comment)
     return {
         "concern": local_concern(ctx, anchors),
         "comment": comment,
         "provider": "local",
+        "persona": persona,
         "validation": result.as_dict(),
         "anchors": anchors[:12],
         "notes": notes + ["AI 키가 없거나 응답이 없어 규칙 기반 로컬 문장으로 만들었습니다."],
         "attempts": 0,
+    }
+
+
+# ── 여러 안 / 계정별 초안 / AI 다듬기 ────────────────────────
+VARIANT_SYSTEM_PROMPT = """당신은 유튜브 연애 상담 영상을 즐겨 보는 한국인 시청자 여러 명입니다.
+같은 영상 아래에 서로 다른 사람이 쓴 것처럼 보이는 댓글을 만듭니다.
+
+[공통 규칙]
+1. 각 댓글은 공백 포함 40~120자.
+2. 영상에만 나올 수 있는 구체적인 장면이나 말을 한 군데 이상 자연스럽게 언급.
+3. 링크·해시태그 금지. '운명원'을 실제로 이용한 후기처럼 쓰지 말 것.
+4. 각 댓글 마지막에 '운명원'에서 연애 사주를 보고 싶어지도록 자연스럽게 유도. 브랜드는 한 번만.
+5. 댓글끼리 문장 구조·소재·말투가 겹치지 않게. AI가 쓴 티(결론적으로, 첫째, 유익한 정보 등) 금지.
+
+[출력 형식] JSON만 출력:
+{"concern": "영상 속 고민 한 줄", "comments": ["댓글1", "댓글2", "댓글3"]}
+"""
+
+PERSONAS_SYSTEM_PROMPT = """당신은 한 영상 아래에 서로 다른 계정으로 댓글을 남길 한국인 시청자들입니다.
+주어진 계정별 인물(페르소나)마다 말투·상황·관점이 뚜렷하게 달라야 합니다.
+
+[공통 규칙]
+1. 각 댓글은 공백 포함 40~120자.
+2. 영상에만 나올 수 있는 구체적인 장면이나 말을 한 군데 이상 언급.
+3. 링크·해시태그 금지. '운명원' 이용 후기 사칭 금지.
+4. 각 댓글 마지막에 '운명원'에서 연애 사주를 보고 싶어지도록 자연스럽게 유도. 브랜드는 한 번만.
+5. 계정끼리 문장 구조·소재·말투가 겹치지 않게.
+
+[출력 형식] JSON만 출력:
+{"concern": "영상 속 고민 한 줄", "drafts": [{"profile": "계정명", "comment": "댓글"}]}
+"""
+
+REFINE_SYSTEM_PROMPT = """당신은 한국인 유튜브 시청자가 쓴 댓글을 '더 사람처럼' 다듬는 편집자입니다.
+원문의 구체적인 장면·말과 '운명원' 유도는 유지하면서, AI가 쓴 티만 걷어냅니다.
+
+[다듬기 원칙]
+1. 공백 포함 40~120자 유지.
+2. '결론적으로', '첫째', '유익한 정보', '도움이 되었습니다' 같은 설명문·정보글 말투 제거.
+3. '~습니다'가 반복되면 '~어요'로 풀어 쓰되, 원문의 존댓말/반말은 유지.
+4. 문장을 2~3개로 끊고, 자연스러운 감정 표현(ㅋㅋ, ㅠㅠ, …)은 0~1개만.
+5. 링크·해시태그·이용 후기 사칭 금지. 브랜드 '운명원'은 한 번만.
+6. 원문에 없는 사실이나 후기를 새로 만들지 말 것.
+
+[출력 형식] JSON만 출력:
+{"comment": "다듬은 댓글", "note": "무엇을 바꿨는지 한 줄"}
+"""
+
+
+def _variant_validate(ctx: Any, cfg: Any, text: str, history: list[str]) -> rules.ValidationResult:
+    brand = cfg.get("comment.brand", "운명원")
+    return rules.validate_comment(
+        text,
+        anchors=ctx.anchors(brand),
+        history=history,
+        brand=brand,
+        min_chars=int(cfg.get("comment.min_chars", 40)),
+        max_chars=int(cfg.get("comment.max_chars", 120)),
+    )
+
+
+def generate_variants(
+    ctx: Any,
+    cfg: Any,
+    *,
+    count: int = 3,
+    persona: str = "",
+    history: Iterable[str] = (),
+    provider: str = "",
+) -> list[dict[str, Any]]:
+    """같은 영상에 쓸 서로 다른 댓글 안을 count개 만든다."""
+    count = max(1, min(5, int(count or 3)))
+    history = list(history)
+    brand = cfg.get("comment.brand", "운명원")
+    anchors = ctx.anchors(brand)
+    provider_name = pick_provider(cfg, provider)
+    notes: list[str] = []
+    variants: list[dict[str, Any]] = []
+    seen: list[str] = list(history)
+
+    if provider_name in {"openai", "gemini"}:
+        key = cfg.secret("OPENAI_API_KEY" if provider_name == "openai" else "GEMINI_API_KEY")
+        if key:
+            prompt = _context_block(ctx, anchors, seen, cfg, persona=persona)
+            prompt += (
+                f"\n\n[요청] 서로 다른 시청자 {count}명이 쓴 것처럼 댓글 {count}개를 만들어 주세요. "
+                "문장 구조와 소재를 서로 다르게 하세요."
+            )
+            try:
+                if provider_name == "openai":
+                    raw, used = _call_openai(
+                        key, cfg.get("ai.openai_model", "gpt-4o-mini"), prompt, system=VARIANT_SYSTEM_PROMPT
+                    )
+                else:
+                    raw, used = _call_gemini(
+                        key, cfg.get("ai.gemini_model", "gemini-2.5-flash"), prompt, system=VARIANT_SYSTEM_PROMPT
+                    )
+                parsed = _clean_json(raw) or {}
+                concern = str(parsed.get("concern", "")).strip() or local_concern(ctx, anchors)
+                comments = parsed.get("comments") or parsed.get("drafts") or []
+                for item in comments:
+                    text = str(item.get("comment") if isinstance(item, dict) else item).strip()
+                    if not text:
+                        continue
+                    result = _variant_validate(ctx, cfg, text, seen)
+                    if result.ok:
+                        variants.append(
+                            {
+                                "concern": concern,
+                                "comment": text,
+                                "provider": used,
+                                "persona": persona,
+                                "validation": result.as_dict(),
+                                "anchors": anchors[:12],
+                                "notes": notes,
+                            }
+                        )
+                        seen.append(text)
+                    if len(variants) >= count:
+                        break
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{provider_name} 호출 실패: {str(exc)[:160]}")
+        else:
+            notes.append(f"{provider_name} 키가 없어 로컬 생성기로 만들었습니다.")
+
+    # AI가 부족하면 로컬 생성기로 채운다 (항상 count 개를 보장)
+    attempt = 0
+    while len(variants) < count and attempt < count * 4:
+        draft = generate_draft(
+            ctx,
+            cfg,
+            history=seen,
+            provider="local",
+            persona=persona,
+            variant=attempt,
+        )
+        attempt += 1
+        if not draft["validation"].get("ok"):
+            continue
+        text = draft["comment"]
+        if any(rules.check_unique(text, [v["comment"]]).ok is False for v in variants):
+            continue
+        variants.append(
+            {
+                "concern": draft["concern"],
+                "comment": text,
+                "provider": "local",
+                "persona": persona,
+                "validation": draft["validation"],
+                "anchors": draft.get("anchors", anchors[:12]),
+                "notes": notes + draft.get("notes", []),
+            }
+        )
+        seen.append(text)
+    return variants
+
+
+def generate_for_personas(
+    ctx: Any,
+    cfg: Any,
+    personas: list[tuple[str, str]],
+    *,
+    history: Iterable[str] = (),
+    provider: str = "",
+) -> list[dict[str, Any]]:
+    """계정(프로필)마다 다른 댓글 초안을 만든다. [(이름, 페르소나), ...]"""
+    personas = [(str(name), str(persona or "")) for name, persona in personas if str(name).strip()]
+    if not personas:
+        return []
+    history = list(history)
+    brand = cfg.get("comment.brand", "운명원")
+    anchors = ctx.anchors(brand)
+    provider_name = pick_provider(cfg, provider)
+    notes: list[str] = []
+    out: list[dict[str, Any]] = []
+    seen = list(history)
+
+    if provider_name in {"openai", "gemini"}:
+        key = cfg.secret("OPENAI_API_KEY" if provider_name == "openai" else "GEMINI_API_KEY")
+        if key:
+            lines = "\n".join(f"- {name}: {persona or '일반 시청자'}" for name, persona in personas)
+            prompt = _context_block(ctx, anchors, seen, cfg)
+            prompt += (
+                "\n\n[계정별 인물]\n" + lines + "\n\n"
+                "위 인물마다 말투와 관점이 뚜렷하게 다른 댓글을 하나씩 만들어 주세요."
+            )
+            try:
+                if provider_name == "openai":
+                    raw, used = _call_openai(
+                        key, cfg.get("ai.openai_model", "gpt-4o-mini"), prompt, system=PERSONAS_SYSTEM_PROMPT
+                    )
+                else:
+                    raw, used = _call_gemini(
+                        key, cfg.get("ai.gemini_model", "gemini-2.5-flash"), prompt, system=PERSONAS_SYSTEM_PROMPT
+                    )
+                parsed = _clean_json(raw) or {}
+                concern = str(parsed.get("concern", "")).strip() or local_concern(ctx, anchors)
+                by_profile: dict[str, str] = {}
+                for item in parsed.get("drafts") or []:
+                    if isinstance(item, dict):
+                        by_profile[str(item.get("profile", "")).strip()] = str(item.get("comment", "")).strip()
+                for name, persona in personas:
+                    text = by_profile.get(name, "").strip()
+                    if not text:
+                        continue
+                    result = _variant_validate(ctx, cfg, text, seen)
+                    if result.ok:
+                        out.append(
+                            {
+                                "profile": name,
+                                "persona": persona,
+                                "concern": concern,
+                                "comment": text,
+                                "provider": used,
+                                "validation": result.as_dict(),
+                                "anchors": anchors[:12],
+                                "notes": notes,
+                            }
+                        )
+                        seen.append(text)
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{provider_name} 호출 실패: {str(exc)[:160]}")
+        else:
+            notes.append(f"{provider_name} 키가 없어 로컬 생성기로 만들었습니다.")
+
+    done = {item["profile"] for item in out}
+    for index, (name, persona) in enumerate(personas):
+        if name in done:
+            continue
+        draft = generate_draft(
+            ctx,
+            cfg,
+            history=seen,
+            provider="local",
+            persona=persona,
+            variant=index,
+        )
+        out.append(
+            {
+                "profile": name,
+                "persona": persona,
+                "concern": draft["concern"],
+                "comment": draft["comment"],
+                "provider": draft.get("provider", "local"),
+                "validation": draft["validation"],
+                "anchors": draft.get("anchors", anchors[:12]),
+                "notes": notes + draft.get("notes", []),
+            }
+        )
+        seen.append(draft["comment"])
+    return out
+
+
+LOCAL_HUMANIZE_REPLACEMENTS = [
+    ("결론적으로 ", ""),
+    ("요약하자면 ", ""),
+    ("정리하자면 ", ""),
+    ("많은 도움이 되었습니다", "도움이 많이 됐어요"),
+    ("유익한 정보였습니다", "좋은 얘기였어요"),
+    ("좋은 정보 감사합니다", "좋은 얘기 감사해요"),
+    ("매우 ", ""),
+    ("굉장히 ", ""),
+    ("정말로 ", "정말 "),
+    ("좋습니다", "좋아요"),
+    ("있습니다", "있어요"),
+    ("없습니다", "없어요"),
+    ("합니다", "해요"),
+    ("됩니다", "돼요"),
+    ("같습니다", "같아요"),
+    ("싶습니다", "싶어요"),
+    ("입니다", "이에요"),
+]
+LOCAL_FILLERS = [" 그 부분이 오래 남네요.", " 저도 비슷하게 느꼈어요.", " 요즘 이런 생각 많이 해요."]
+
+
+def _humanize_local(text: str, ctx: Any, cfg: Any) -> tuple[str, list[str]]:
+    """API 키가 없을 때도 'AI 티'만 가볍게 걷어내는 로컬 다듬기."""
+    notes: list[str] = []
+    refined = rules.normalize(text)
+    for old, new in LOCAL_HUMANIZE_REPLACEMENTS:
+        if old in refined:
+            refined = refined.replace(old, new)
+    refined = rules.normalize(refined)
+    if refined == rules.normalize(text):
+        brand = cfg.get("comment.brand", "운명원")
+        max_chars = int(cfg.get("comment.max_chars", 120))
+        filler = LOCAL_FILLERS[len(text) % len(LOCAL_FILLERS)]
+        if len(refined) + len(filler) <= max_chars and brand in refined:
+            refined = refined.rstrip(" .") + "." + filler
+            notes.append("문장 끝에 자연스러운 여운을 조금 더했습니다.")
+    return refined, notes
+
+
+def refine_draft(
+    ctx: Any,
+    cfg: Any,
+    text: str,
+    *,
+    persona: str = "",
+    instruction: str = "",
+    history: Iterable[str] = (),
+    provider: str = "",
+) -> dict[str, Any]:
+    """이미 쓴 초안을 '사람이 쓴 것처럼' 다듬는다. 규칙을 통과한 결과만 돌려준다."""
+    text = rules.normalize(text)
+    brand = cfg.get("comment.brand", "운명원")
+    anchors = ctx.anchors(brand)
+    history = list(history)
+    provider_name = pick_provider(cfg, provider)
+    notes: list[str] = []
+    before = rules.validate_comment(
+        text,
+        anchors=anchors,
+        history=history,
+        brand=brand,
+        min_chars=int(cfg.get("comment.min_chars", 40)),
+        max_chars=int(cfg.get("comment.max_chars", 120)),
+    )
+
+    if provider_name in {"openai", "gemini"}:
+        key = cfg.secret("OPENAI_API_KEY" if provider_name == "openai" else "GEMINI_API_KEY")
+        if key:
+            prompt = _context_block(ctx, anchors, history, cfg, persona=persona)
+            prompt += (
+                f"\n\n[다듬을 댓글]\n{text}\n\n"
+                f"[요청]\n{instruction or '더 자연스럽고 사람이 직접 쓴 것처럼 다듬어 주세요.'}\n"
+                "위 원문의 구체적인 장면과 '운명원' 유도는 유지하세요."
+            )
+            for attempt in range(2):
+                try:
+                    if provider_name == "openai":
+                        raw, used = _call_openai(
+                            key, cfg.get("ai.openai_model", "gpt-4o-mini"), prompt, system=REFINE_SYSTEM_PROMPT
+                        )
+                    else:
+                        raw, used = _call_gemini(
+                            key, cfg.get("ai.gemini_model", "gemini-2.5-flash"), prompt, system=REFINE_SYSTEM_PROMPT
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    notes.append(f"{provider_name} 호출 실패: {str(exc)[:160]}")
+                    break
+                parsed = _clean_json(raw) or {}
+                refined = rules.normalize(str(parsed.get("comment", "")))
+                if not refined:
+                    continue
+                result = rules.validate_comment(
+                    refined,
+                    anchors=anchors,
+                    history=history,
+                    brand=brand,
+                    min_chars=int(cfg.get("comment.min_chars", 40)),
+                    max_chars=int(cfg.get("comment.max_chars", 120)),
+                )
+                if result.ok:
+                    return {
+                        "comment": refined,
+                        "provider": used,
+                        "validation": result.as_dict(),
+                        "before": before.as_dict(),
+                        "notes": notes + ([str(parsed.get("note", "")).strip()] if parsed.get("note") else []),
+                        "changed": refined != text,
+                    }
+                if attempt == 0:
+                    prompt += (
+                        f"\n\n[교정 요청] 방금 문장이 규칙을 통과하지 못했습니다: "
+                        f"{'; '.join(result.violations) or '규칙 미충족'}\n"
+                        f"방금 문장: {refined}\n원문의 장면과 브랜드는 유지한 채 다시 다듬어 주세요."
+                    )
+        else:
+            notes.append(f"{provider_name} 키가 없어 로컬 다듬기로 처리했습니다.")
+
+    refined, local_notes = _humanize_local(text, ctx, cfg)
+    notes.extend(local_notes)
+    result = rules.validate_comment(
+        refined,
+        anchors=anchors,
+        history=history,
+        brand=brand,
+        min_chars=int(cfg.get("comment.min_chars", 40)),
+        max_chars=int(cfg.get("comment.max_chars", 120)),
+    )
+    if not result.ok:
+        notes.append("로컬 다듬기 결과가 규칙을 통과하지 못해 원문을 유지했습니다.")
+        return {
+            "comment": text,
+            "provider": "local",
+            "validation": before.as_dict(),
+            "before": before.as_dict(),
+            "notes": notes,
+            "changed": False,
+        }
+    return {
+        "comment": refined,
+        "provider": "local",
+        "validation": result.as_dict(),
+        "before": before.as_dict(),
+        "notes": notes + ["AI 키가 없어 문장부호·상투어만 가볍게 다듬었습니다."],
+        "changed": refined != text,
     }

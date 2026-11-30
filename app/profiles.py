@@ -21,6 +21,7 @@ import functools
 import json
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -109,6 +110,7 @@ class ProfileStatus:
     logged_in: bool | None
     message: str
     in_use: bool = False
+    persona: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +121,7 @@ class ProfileStatus:
             "logged_in": self.logged_in,
             "message": self.message,
             "in_use": self.in_use,
+            "persona": self.persona,
         }
 
 
@@ -240,9 +243,17 @@ def login_hint(profile_dir: Path) -> bool | None:
         shutil.rmtree(tmp.parent, ignore_errors=True)
 
 
+def profile_persona(cfg: Any, name: str) -> str:
+    for item in cfg.get("profiles.items", []) or []:
+        if str(item.get("name", "")).strip() == name:
+            return str(item.get("persona", "") or "").strip()
+    return ""
+
+
 def profile_status(cfg: Any, name: str) -> ProfileStatus:
     wdir = working_dir(name, cfg)
     source = find_source_profile(name, cfg)
+    persona = profile_persona(cfg, name)
     if wdir.exists():
         pdir = wdir / "Default"
         ready = _profile_initialized(pdir)
@@ -259,7 +270,9 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
             )
         else:
             message = "사용 가능 (앱 전용 프로필)"
-        return ProfileStatus(name, str(wdir), str(source or ""), bool(ready), logged, message, in_use)
+        return ProfileStatus(
+            name, str(wdir), str(source or ""), bool(ready), logged, message, in_use, persona
+        )
 
     if source:
         logged = login_hint(source)
@@ -271,6 +284,8 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
             logged,
             f"'창 열기(로그인)'으로 이 프로필 폴더를 열어 유튜브에 로그인하거나, "
             f"기존 크롬 '{name}' 프로필을 '복사'할 수 있습니다.",
+            False,
+            persona,
         )
     return ProfileStatus(
         name,
@@ -280,6 +295,8 @@ def profile_status(cfg: Any, name: str) -> ProfileStatus:
         None,
         f"크롬에 '{name}' 프로필이 없습니다. '창 열기(로그인)'을 누르면 새 프로필 폴더로 크롬이 열리고, "
         f"거기서 유튜브에 로그인하면 바로 쓸 수 있습니다.",
+        False,
+        persona,
     )
 
 
@@ -289,6 +306,65 @@ def profile_names(cfg: Any) -> list[str]:
     if not names:
         names = ["유튜브1", "유튜브2", "유튜브3"]
     return names
+
+
+# ── 프로필 추가·수정·삭제 (설정 화면) ───────────────────────
+PROFILE_NAME_RE = re.compile(r"^[가-힣A-Za-z0-9 _-]{1,20}$")
+
+
+def _clean_persona(persona: str) -> str:
+    return " ".join(str(persona or "").split())[:120]
+
+
+def add_profile(cfg: Any, name: str, persona: str = "") -> dict[str, Any]:
+    name = str(name or "").strip()
+    if not PROFILE_NAME_RE.match(name):
+        return {
+            "ok": False,
+            "message": "프로필 이름은 한글·영문·숫자·공백·-·_ 로 1~20자까지 쓸 수 있습니다.",
+        }
+    names = profile_names(cfg)
+    if name in names:
+        return {"ok": False, "message": f"'{name}' 프로필이 이미 있습니다."}
+    items = [dict(item) for item in (cfg.get("profiles.items", []) or [])]
+    items.append({"name": name, "source_dir": "", "persona": _clean_persona(persona)})
+    cfg.set("profiles.items", items, persist=True)
+    return {"ok": True, "message": f"'{name}' 프로필을 추가했습니다.", "name": name}
+
+
+def update_profile(cfg: Any, name: str, *, persona: str | None = None) -> dict[str, Any]:
+    items = [dict(item) for item in (cfg.get("profiles.items", []) or [])]
+    found = False
+    for item in items:
+        if str(item.get("name", "")).strip() == name:
+            if persona is not None:
+                item["persona"] = _clean_persona(persona)
+            found = True
+            break
+    if not found:
+        return {"ok": False, "message": f"'{name}' 프로필이 설정에 없습니다."}
+    cfg.set("profiles.items", items, persist=True)
+    return {"ok": True, "message": f"'{name}' 프로필 설정을 저장했습니다."}
+
+
+def remove_profile(cfg: Any, name: str, *, delete_folder: bool = False) -> dict[str, Any]:
+    items = [dict(item) for item in (cfg.get("profiles.items", []) or [])]
+    remaining = [item for item in items if str(item.get("name", "")).strip() != name]
+    if len(remaining) == len(items):
+        return {"ok": False, "message": f"'{name}' 프로필이 설정에 없습니다."}
+    wdir = working_dir(name, cfg)
+    if delete_folder:
+        if is_profile_in_use(wdir):
+            return {
+                "ok": False,
+                "message": f"'{name}' 크롬 창이 열려 있어 폴더를 지울 수 없습니다. 창을 닫고 다시 시도하세요.",
+            }
+        shutil.rmtree(wdir, ignore_errors=True)
+    cfg.set("profiles.items", remaining, persist=True)
+    message = f"'{name}' 프로필을 목록에서 뺐습니다."
+    if not delete_folder and wdir.exists():
+        message += " 로그인 폴더는 남겨 두었습니다(다시 추가하면 그대로 씁니다)."
+    return {"ok": True, "message": message}
 
 
 def all_status(cfg: Any) -> list[dict[str, Any]]:
