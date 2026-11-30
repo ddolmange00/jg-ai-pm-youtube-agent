@@ -8,7 +8,7 @@ import time
 import uvicorn
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWebEngineCore import QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
@@ -66,7 +66,7 @@ def main() -> int:
                         "Boolean(document.querySelector('#draftText') && "
                         "document.querySelector('#accountSelect')?.options.length > 1 && "
                         "document.querySelector('#manageProfiles')?.onclick)",
-                        QWebEnginePage.JavaScriptWorldId.MainWorld.value,
+                        QWebEngineScript.ScriptWorldId.MainWorld.value,
                         lambda ready: qt.exit(0) if ready else None,
                     )
                 probe.timeout.connect(check_editor)
