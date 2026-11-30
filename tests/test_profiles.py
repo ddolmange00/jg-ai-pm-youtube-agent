@@ -124,3 +124,65 @@ def test_assert_ready(cfg):
     profiles.sync_profile(cfg, "유튜브1")
     ok, message = profiles.assert_ready(cfg, "유튜브1")
     assert ok is True
+
+
+def test_sync_ignores_lock_files(cfg, tmp_path):
+    """크롬이 켜져 있어 잠겨 있는 LevelDB LOCK 파일은 복사 대상에서 빠진다."""
+    profile_dir = profiles.chrome_user_data_dir() / "Profile 5"
+    (profile_dir / "Extension Rules").mkdir(parents=True)
+    (profile_dir / "Extension Rules" / "LOCK").write_bytes(b"")
+    (profile_dir / "Extension Rules" / "000003.log").write_text("rule", encoding="utf-8")
+    (profile_dir / "Local Storage").mkdir()
+    (profile_dir / "Local Storage" / "lock").write_bytes(b"")  # 소문자 변형도 무시
+
+    result = profiles.sync_profile(cfg, "유튜브1")
+    assert result["ok"] is True, result
+    wdir = Path(cfg.path_of("profiles")) / "유튜브1"
+    assert (wdir / "Default" / "Extension Rules" / "000003.log").exists()
+    assert not (wdir / "Default" / "Extension Rules" / "LOCK").exists()
+    assert not (wdir / "Default" / "Local Storage" / "lock").exists()
+
+
+def _lock_only(monkeypatch, locked_names: set[str]) -> list[str]:
+    """지정한 이름의 파일만 Windows 처럼 PermissionError 를 내도록 만든다."""
+    real_copy2 = profiles.shutil.copy2
+    attempted: list[str] = []
+
+    def fake_copy2(src, dst, **kwargs):
+        if Path(src).name in locked_names:
+            attempted.append(Path(src).name)
+            raise PermissionError(13, "Permission denied", str(src))
+        return real_copy2(src, dst, **kwargs)
+
+    monkeypatch.setattr(profiles.shutil, "copy2", fake_copy2)
+    return attempted
+
+
+def test_sync_completes_when_non_critical_file_locked(cfg, monkeypatch):
+    """크롬 실행 중 잠긴 잡파일(PermissionError)은 건너뛰고 복사를 완주한다."""
+    profile_dir = profiles.chrome_user_data_dir() / "Profile 5"
+    (profile_dir / "Extension Rules").mkdir(parents=True)
+    (profile_dir / "Extension Rules" / "000005.ldb").write_bytes(b"x")
+    _lock_only(monkeypatch, {"000005.ldb"})
+
+    result = profiles.sync_profile(cfg, "유튜브1")
+    assert result["ok"] is True, result
+    assert "건너뜀" in result["message"]
+    wdir = Path(cfg.path_of("profiles")) / "유튜브1"
+    assert (wdir / "Default" / "Preferences").exists()
+    assert (wdir / "Default" / "Network" / "Cookies").exists()
+    assert not (wdir / "Default" / "Extension Rules" / "000005.ldb").exists()
+    assert profiles.profile_status(cfg, "유튜브1").ready is True
+
+
+def test_sync_cookies_locked_asks_to_close_chrome(cfg, monkeypatch, tmp_path):
+    """쿠키 DB 자체가 잠겼으면 실패로 돌리고 크롬을 닫으라고 안내한다."""
+    attempted = _lock_only(monkeypatch, {"Cookies"})
+
+    result = profiles.sync_profile(cfg, "유튜브1")
+    assert attempted == ["Cookies"]
+    assert result["ok"] is False
+    assert "크롬" in result["message"] and "닫" in result["message"]
+    profiles_root = Path(cfg.path_of("profiles"))
+    assert not (profiles_root / "유튜브1").exists()
+    assert not (profiles_root / "유튜브1.tmp").exists()

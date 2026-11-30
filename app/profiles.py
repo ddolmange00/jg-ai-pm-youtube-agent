@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
@@ -43,7 +44,53 @@ COPY_IGNORE_DIRS = {
     "component_crx_cache",
     "extensions_crx_cache",
 }
-COPY_IGNORE_FILES = {"SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"}
+COPY_IGNORE_FILES = {
+    "SingletonLock",
+    "SingletonSocket",
+    "SingletonCookie",
+    "lockfile",
+    # LevelDB 잠금 파일("Extension Rules\\LOCK" 등). 복사할 필요가 없고
+    # 크롬이 켜져 있으면 항상 잠겨 있어 PermissionError가 난다.
+    "LOCK",
+}
+# Windows 는 파일 이름 대소문자를 구분하지 않으므로 소문자로 비교한다.
+_IGNORE_DIRS_LOWER = {name.lower() for name in COPY_IGNORE_DIRS}
+_IGNORE_FILES_LOWER = {name.lower() for name in COPY_IGNORE_FILES}
+
+
+class ProfileCopyLockedError(RuntimeError):
+    """크롬이 핵심 파일(쿠키 DB)을 잠그고 있어 복사를 이어갈 수 없을 때."""
+
+
+_COOKIE_DB_NAMES = {"cookies", "cookies-wal", "cookies-shm", "cookies-journal"}
+
+
+def _is_cookie_db(path: str | os.PathLike[str]) -> bool:
+    return Path(path).name.lower() in _COOKIE_DB_NAMES
+
+
+def _safe_copy(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    follow_symlinks: bool = True,
+    skipped: list[str] | None = None,
+) -> str:
+    """copytree 용 복사 함수.
+
+    크롬이 켜져 있으면 잠금/로그 파일 일부가 Windows 에서 열린 채로 남아
+    `PermissionError`(또는 `OSError`)가 난다. 그런 비핵심 파일은 건너뛰고
+    복사를 끝까지 진행한다. 다만 쿠키 DB(`Cookies`)는 로그인 유지에
+    반드시 필요하므로 잠겨 있으면 그대로 알린다(크롬을 닫으라고 안내).
+    """
+    try:
+        return shutil.copy2(src, dst, follow_symlinks=follow_symlinks)
+    except (PermissionError, OSError) as exc:
+        if _is_cookie_db(src):
+            raise ProfileCopyLockedError(str(src)) from exc
+        if skipped is not None:
+            skipped.append(Path(src).name)
+        return str(dst)
 
 
 @dataclass
@@ -210,7 +257,8 @@ def all_status(cfg: Any) -> list[dict[str, Any]]:
 def _ignore(_dir: str, names: list[str]) -> set[str]:
     ignored = set()
     for name in names:
-        if name in COPY_IGNORE_DIRS or name in COPY_IGNORE_FILES:
+        key = name.lower()
+        if key in _IGNORE_DIRS_LOWER or key in _IGNORE_FILES_LOWER:
             ignored.add(name)
     return ignored
 
@@ -230,9 +278,16 @@ def sync_profile(cfg: Any, name: str, *, force: bool = False) -> dict[str, Any]:
     tmp = wdir.with_name(wdir.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
+    skipped: list[str] = []
     try:
         # 1) 프로필 본문 → tmp/Default
-        shutil.copytree(source, tmp / "Default", ignore=_ignore, dirs_exist_ok=True)
+        shutil.copytree(
+            source,
+            tmp / "Default",
+            ignore=_ignore,
+            dirs_exist_ok=True,
+            copy_function=functools.partial(_safe_copy, skipped=skipped),
+        )
         # 2) 쿠키 복호화 키가 든 Local State → tmp/Local State
         root = chrome_user_data_dir()
         if root and (root / "Local State").exists():
@@ -241,6 +296,15 @@ def sync_profile(cfg: Any, name: str, *, force: bool = False) -> dict[str, Any]:
         # 3) 기존 복사본 교체
         shutil.rmtree(wdir, ignore_errors=True)
         tmp.rename(wdir)
+    except ProfileCopyLockedError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return {
+            "ok": False,
+            "message": (
+                "크롬이 켜져 있어 쿠키 파일(Cookies)을 복사하지 못했습니다. "
+                "로그인 상태를 유지하려면 쿠키가 필요하니, 크롬 창을 모두 닫고 다시 '프로필 복사'를 눌러 주세요."
+            ),
+        }
     except Exception as exc:  # noqa: BLE001
         shutil.rmtree(tmp, ignore_errors=True)
         return {"ok": False, "message": f"프로필 복사에 실패했습니다: {str(exc)[:200]}"}
@@ -251,7 +315,8 @@ def sync_profile(cfg: Any, name: str, *, force: bool = False) -> dict[str, Any]:
             "ok": True,
             "message": "복사는 끝났지만 유튜브 로그인 쿠키가 보이지 않습니다. 크롬에서 이 프로필로 유튜브에 로그인한 뒤 다시 복사해 주세요.",
         }
-    return {"ok": True, "message": f"'{name}' 프로필을 앱 전용으로 복사했습니다."}
+    note = f" (크롬이 잠근 파일 {len(skipped)}개는 건너뜀)" if skipped else ""
+    return {"ok": True, "message": f"'{name}' 프로필을 앱 전용으로 복사했습니다.{note}"}
 
 
 def _force_default_profile(local_state_path: Path) -> None:
