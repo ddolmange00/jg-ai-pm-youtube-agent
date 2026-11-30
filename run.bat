@@ -1,40 +1,148 @@
 @echo off
-setlocal
-chcp 65001 >nul
+setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo ============================================
-echo   JG 유튜브 댓글 에이전트 - 시작
+echo   JG YouTube Comment Agent
 echo ============================================
+echo.
 
+set "PY="
+set "VPY="
+
+rem --------------------------------------------------
+rem 1. Find a working Python 3
+rem --------------------------------------------------
 where python >nul 2>nul
-if errorlevel 1 (
-  echo [오류] Python 이 설치되어 있지 않습니다.
-  echo https://www.python.org/downloads/ 에서 설치하세요. (설치 시 "Add python.exe to PATH" 체크)
-  pause
-  exit /b 1
-)
+if not errorlevel 1 goto test_python
 
-if not exist ".venv\Scripts\python.exe" (
-  echo [1/4] 가상환경 만드는 중...
-  python -m venv .venv
-)
+where py >nul 2>nul
+if not errorlevel 1 goto test_py
 
-call ".venv\Scripts\activate.bat"
+goto no_python
 
-echo [2/4] 필요한 패키지 확인 중...
-python -c "import fastapi, uvicorn, yaml, requests, yt_dlp, playwright" 2>nul
-if errorlevel 1 (
-  echo     패키지 설치 중... (처음 한 번만, 1~3분)
-  python -m pip install --upgrade pip >nul
-  python -m pip install -r requirements.txt
-)
+:test_python
+python -c "import sys" >nul 2>nul
+if errorlevel 1 goto test_py
+set "PY=python"
+goto python_ready
 
-echo [3/4] 설정 파일 확인 중...
-if not exist "config.yaml" copy "config.example.yaml" "config.yaml" >nul
+:test_py
+py -3 -c "import sys" >nul 2>nul
+if errorlevel 1 goto no_python
+set "PY=py -3"
+goto python_ready
 
-echo [4/4] 대시보드 실행 중... 브라우저가 자동으로 열립니다.
-echo     (끝내려면 이 창에서 Ctrl+C)
-python run.py
-
+:no_python
+echo [ERROR] Python 3 was not found on this computer.
+echo.
+echo   1. Install Python 3.10 or newer from
+echo      https://www.python.org/downloads/
+echo   2. During setup, check "Add python.exe to PATH".
+echo   3. Close this window and double-click run.bat again.
+echo.
 pause
+exit /b 1
+
+:python_ready
+echo Python found: %PY%
+echo.
+
+rem --------------------------------------------------
+rem 2. Virtual environment
+rem --------------------------------------------------
+if exist ".venv\Scripts\python.exe" goto venv_ready
+
+echo [1/4] Creating virtual environment .venv - first run only
+%PY% -m venv .venv
+if not exist ".venv\Scripts\python.exe" goto venv_failed
+
+:venv_ready
+set "VPY=.venv\Scripts\python.exe"
+"%VPY%" -c "import sys" >nul 2>nul
+if errorlevel 1 goto venv_broken
+echo.
+
+rem --------------------------------------------------
+rem 3. Python packages
+rem --------------------------------------------------
+echo [2/4] Checking packages - first run takes 1 to 3 minutes
+"%VPY%" -c "import ast, fastapi, uvicorn, yaml, requests, yt_dlp, playwright" >nul 2>nul
+if not errorlevel 1 goto deps_ready
+
+echo       Installing packages. Please wait and keep this window open.
+"%VPY%" -m pip install --upgrade pip >nul 2>nul
+"%VPY%" -m pip install -r requirements.txt
+if errorlevel 1 goto deps_failed
+echo.
+
+:deps_ready
+echo.
+
+rem --------------------------------------------------
+rem 4. Config file
+rem --------------------------------------------------
+if exist "config.yaml" goto config_ready
+if not exist "config.example.yaml" goto config_missing
+copy "config.example.yaml" "config.yaml" >nul
+
+:config_ready
+echo [3/4] Config is ready.
+echo.
+echo [4/4] Starting the dashboard.
+echo.
+echo   - Your browser opens automatically.
+echo   - Keep this window open while you use the app.
+echo   - Press Ctrl+C here to stop the app.
+echo.
+"%VPY%" run.py
+if errorlevel 1 goto run_failed
+goto finish
+
+rem --------------------------------------------------
+rem Handlers - never fall through into these
+rem --------------------------------------------------
+:config_missing
+echo.
+echo [ERROR] config.example.yaml is missing from this folder.
+echo         Download the ZIP again and extract all files.
+echo.
+pause
+exit /b 1
+
+:venv_broken
+echo.
+echo [ERROR] The virtual environment .venv does not run.
+echo         Delete the .venv folder in this folder, then run run.bat again.
+echo.
+pause
+exit /b 1
+
+:venv_failed
+echo.
+echo [ERROR] Could not create the virtual environment .venv
+echo         Close other Python programs and run run.bat again.
+echo.
+pause
+exit /b 1
+
+:deps_failed
+echo.
+echo [ERROR] Package installation failed.
+echo         Check your internet connection, then run run.bat again.
+echo.
+pause
+exit /b 1
+
+:run_failed
+echo.
+echo [ERROR] The dashboard stopped with an error. Read the message above.
+echo.
+pause
+exit /b 1
+
+:finish
+echo.
+echo The dashboard has stopped.
+pause
+exit /b 0

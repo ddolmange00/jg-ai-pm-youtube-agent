@@ -1,0 +1,7 @@
+# Windows batch files are parsed by cmd.exe line by line.
+# CRLF keeps them intact after a GitHub ZIP download or a git checkout
+# on Windows; a file converted to LF can break the batch parser.
+*.bat text eol=crlf
+
+# Shell scripts must stay LF so they run on macOS and Linux.
+*.sh text eol=lf
