@@ -875,14 +875,14 @@ select.input { cursor: pointer; }
 .status-dot.pending { background: var(--amber); box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12); }
 .history-main { min-width: 0; }
 .history-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.history-title a { font-size: 12.5px; font-weight: 650; color: var(--ink); text-decoration: none; letter-spacing: -0.2px; }
+.history-title a { font-size: 12.5px; font-weight: 650; color: var(--ink); text-decoration: none; letter-spacing: -0.2px; overflow-wrap: anywhere; }
 .history-title a:hover { color: var(--accent); }
 .history-title .status-label { padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 750; }
 .status-label.success { background: var(--jade-soft); color: var(--jade); }
 .status-label.failed { background: var(--danger-soft); color: var(--danger); }
 .status-label.pending { background: var(--amber-soft); color: var(--amber); }
-.history-comment { margin-top: 4px; font-size: 12px; line-height: 1.55; color: var(--ink-2); }
-.history-reason { margin-top: 4px; font-size: 10.5px; color: var(--danger); }
+.history-comment { margin-top: 4px; font-size: 12px; line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; }
+.history-reason { margin-top: 4px; font-size: 10.5px; color: var(--danger); overflow-wrap: anywhere; }
 .history-links { display: flex; gap: 8px; margin-top: 5px; }
 .history-links a { font-size: 10.5px; color: var(--accent); font-weight: 650; text-decoration: none; }
 .history-links a:hover { text-decoration: underline; }
@@ -989,7 +989,7 @@ select.input { cursor: pointer; }
   transition: border-color 0.15s, background 0.15s;
 }
 .variant-card:hover { border-color: var(--accent-line); background: var(--accent-soft); }
-.variant-text { font-size: 13px; line-height: 1.6; color: var(--ink); }
+.variant-text { font-size: 13px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
 .variant-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
 .variant-tags { display: flex; gap: 5px; flex-wrap: wrap; }
 .variant-score { font-family: var(--mono); font-size: 10px; color: var(--jade); }
