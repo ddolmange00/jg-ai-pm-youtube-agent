@@ -190,7 +190,7 @@ function renderVideoList(videos, mode) {
     const vph = v.views_per_hour ? Math.round(v.views_per_hour) : null;
     const badges = [];
     if (v.fresh) badges.push(`<span class="badge">▲ 시간당 ${fmtNum(vph)}회</span>`);
-    if (v.estimated && v.age_hours) badges.push(`<span class="badge teal">추정</span>`);
+    if (v.fresh && v.estimated) badges.push(`<span class="badge teal">추정</span>`);
     card.innerHTML = `
       <img class="thumb" src="${esc(v.thumbnail)}" alt="" loading="lazy" />
       <div class="meta">
@@ -395,7 +395,6 @@ async function generateDraft() {
     $("#tagAI").textContent = label;
     $("#tagAI").className = "tag " + (res.provider === "local" ? "warn" : "ok");
     renderNotes(res.context_notes || []);
-    renderChecks(res.validation, null);
     updateCharCount();
     const keys = S.settings && S.settings.ai_keys;
     $("#keyline").classList.toggle("hidden", Boolean((keys && (keys.openai || keys.gemini))));
@@ -404,7 +403,7 @@ async function generateDraft() {
   } finally {
     btn.disabled = false;
     btn.textContent = "다시 생성";
-    updatePostState();
+    await validateNow();
   }
 }
 

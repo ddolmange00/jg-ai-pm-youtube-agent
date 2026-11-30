@@ -143,6 +143,10 @@ def login_hint(profile_dir: Path) -> bool | None:
     tmp = Path(tempfile.mkdtemp(prefix="jgcookie-")) / "Cookies"
     try:
         shutil.copy2(db, tmp)
+        for suffix in ("-wal", "-shm"):
+            extra = db.with_name(db.name + suffix)
+            if extra.exists():
+                shutil.copy2(extra, tmp.with_name(tmp.name + suffix))
         conn = sqlite3.connect(tmp)
         try:
             rows = conn.execute(
