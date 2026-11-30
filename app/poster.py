@@ -274,10 +274,10 @@ def post_comment(
                 current = editor.inner_text()
             except Exception:
                 current = ""
-            if _norm(typed)[:10] not in _norm(current):
+            if _norm(text) != _norm(current):
                 emit("typing", "입력 방식 전환 중", 78)
                 try:
-                    editor.click()
+                    editor.fill("")
                     for char in text:
                         page.keyboard.insert_text(char)
                         page.wait_for_timeout(max(15, typing_delay // 3))
@@ -285,13 +285,25 @@ def post_comment(
                     shot = _screenshot(page, cfg, video_id, "typing-failed")
                     raise PostError(f"댓글을 입력하지 못했습니다: {str(exc)[:140]}", step="typing", screenshot=shot) from exc
 
-            before = len(page.locator("#content-text").all())
+            if _norm(editor.inner_text()) != _norm(text):
+                raise PostError("입력 내용이 초안과 달라 게시를 중단했습니다.", step="typing",
+                                screenshot=_screenshot(page, cfg, video_id, "text-mismatch"))
+            # Only a newly observed permalink with matching full text can confirm this submission.
+            threads = page.locator("ytd-comment-thread-renderer")
+            def matching_links():
+                return threads.evaluate_all("""nodes => nodes.flatMap(node => {
+                    const body = node.querySelector('#content-text');
+                    const link = node.querySelector('#published-time-text a');
+                    return body && link ? [[body.innerText, link.href]] : [];
+                })""")
+            before = {link for _, link in matching_links()}
 
             emit("submit", "게시 버튼 누르는 중", 84)
             submit = _first(page, SELECTORS["submit"], visible=True, timeout=8.0)
             if not submit:
                 shot = _screenshot(page, cfg, video_id, "no-submit")
                 raise PostError("게시(댓글) 버튼을 찾지 못했습니다.", step="submit", screenshot=shot)
+            emit("dispatch", "게시 요청 전송 중", 88)
             try:
                 submit.click(timeout=8_000)
             except Exception as exc:
@@ -307,13 +319,13 @@ def post_comment(
             while time.time() < deadline:
                 page.wait_for_timeout(1_200)
                 try:
-                    texts = page.locator("#content-text").all_inner_texts()
+                    matches = matching_links()
                 except Exception:
-                    texts = []
-                for value in texts:
-                    norm_value = _norm(value)
-                    if target[:24] and target[:24] in norm_value:
+                    matches = []
+                for value, link in matches:
+                    if link not in before and "lc=" in link and target == _norm(value):
                         found = True
+                        comment_url = link
                         break
                 if not found and not switched and time.time() > deadline - 22:
                     # 인기순 정렬에서는 새 댓글이 안 보일 수 있어 최신순으로 한 번 바꿔 본다
@@ -329,43 +341,10 @@ def post_comment(
                 if found:
                     break
 
-            try:
-                after = len(page.locator("#content-text").all())
-            except Exception:
-                after = before
-            if not found and after == before:
-                # 게시 알림(toast)만 떴을 가능성 확인
-                try:
-                    toast = page.locator("tp-yt-paper-toast, yt-notification-action-renderer").first
-                    toast_text = toast.inner_text(timeout=1_000) if toast.count() else ""
-                except Exception:
-                    toast_text = ""
-                if not ("게시" in toast_text or "posted" in toast_text.lower() or "댓글" in toast_text):
-                    shot = _screenshot(page, cfg, video_id, "verify-failed")
-                    raise PostError(
-                        "게시는 눌렀지만 내 댓글을 확인하지 못했습니다. 댓글 검토(보류) 상태일 수 있습니다.",
-                        step="verify",
-                        screenshot=shot,
-                    )
-
-            shot = _screenshot(page, cfg, video_id, "posted")
+            shot = _screenshot(page, cfg, video_id, "posted" if found else "unconfirmed")
             if shot:
                 screenshots.append(shot)
-
-            # 댓글 링크(가능하면)
-            try:
-                thread = page.locator("ytd-comment-thread-renderer").filter(has_text=text[:20]).first
-                if thread.count():
-                    anchor = thread.locator("#published-time-text a").first
-                    href = anchor.get_attribute("href") if anchor.count() else None
-                    if href:
-                        comment_url = href if href.startswith("http") else f"https://www.youtube.com{href}"
-            except Exception:
-                pass
-            if not comment_url:
-                comment_url = f"https://www.youtube.com/watch?v={video_id}"
-
-            emit("done", "게시 완료 · 댓글 확인됨", 100, comment_url=comment_url)
+            emit("done", "게시 확인됨" if found else "게시 요청됨 · 노출 확인 대기", 100)
             return {
                 "ok": True,
                 "profile": profile_name,

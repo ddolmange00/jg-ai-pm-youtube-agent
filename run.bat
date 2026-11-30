@@ -67,7 +67,7 @@ rem --------------------------------------------------
 rem 3. Python packages
 rem --------------------------------------------------
 echo [2/4] Checking packages - first run takes 1 to 3 minutes
-"%VPY%" -c "import ast, fastapi, uvicorn, yaml, requests, yt_dlp, playwright, tzdata" >nul 2>nul
+"%VPY%" -c "import ast, fastapi, uvicorn, yaml, requests, yt_dlp, playwright, tzdata, PySide6.QtWebEngineWidgets" >nul 2>nul
 if not errorlevel 1 goto deps_ready
 
 echo       Installing packages. Please wait and keep this window open.
@@ -91,11 +91,11 @@ echo [3/4] Config is ready.
 echo.
 echo [4/4] Starting the dashboard.
 echo.
-echo   - Your browser opens automatically.
+echo   - Comment Studio opens in a desktop window.
 echo   - Keep this window open while you use the app.
 echo   - Press Ctrl+C here to stop the app.
 echo.
-"%VPY%" run.py
+"%VPY%" desktop.py
 if errorlevel 1 goto run_failed
 goto finish
 

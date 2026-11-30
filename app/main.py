@@ -59,6 +59,7 @@ class UrlRequest(BaseModel):
 class DraftRequest(BaseModel):
     video_id: str
     provider: str = ""
+    previous: str = ""
     text: str = ""
 
 
@@ -195,7 +196,7 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/status")
 def status() -> dict[str, Any]:
-    today = store.success_count_today()
+    today = store.posting_decision("", int(cfg.get("limits.daily_max_comments", 10))).today_count
     return {
         "today_count": today,
         "daily_max": int(cfg.get("limits.daily_max_comments", 10)),
@@ -405,12 +406,15 @@ async def video_context(video_id: str, refresh: bool = False) -> dict[str, Any]:
 async def make_draft(payload: DraftRequest) -> dict[str, Any]:
     ctx = await _context(payload.video_id)
     history = store.recent_texts(30)
+    if payload.previous.strip():
+        history = [payload.previous.strip(), *history]
     result = await asyncio.to_thread(
         ai.generate_draft, ctx, cfg, history=history, provider=payload.provider
     )
     if payload.text:
         validation = rules.validate_comment(
             payload.text,
+            sources=ctx.evidence_sources(),
             anchors=ctx.anchors(cfg.get("comment.brand", "운명원")),
             history=history,
             brand=cfg.get("comment.brand", "운명원"),
@@ -438,18 +442,14 @@ async def validate_draft(payload: ValidateRequest) -> dict[str, Any]:
     ctx = await _context(payload.video_id)
     result = rules.validate_comment(
         payload.text,
+        sources=ctx.evidence_sources(),
         anchors=ctx.anchors(cfg.get("comment.brand", "운명원")),
         history=store.recent_texts(30),
         brand=cfg.get("comment.brand", "운명원"),
         min_chars=int(cfg.get("comment.min_chars", 40)),
         max_chars=int(cfg.get("comment.max_chars", 120)),
     )
-    decision = rules.evaluate_posting(
-        video_id=payload.video_id,
-        already_posted=store.has_success(payload.video_id),
-        today_count=store.success_count_today(),
-        daily_max=int(cfg.get("limits.daily_max_comments", 10)),
-    )
+    decision = store.posting_decision(payload.video_id, int(cfg.get("limits.daily_max_comments", 10)))
     return {"validation": result.as_dict(), "posting": decision.__dict__}
 
 
@@ -500,9 +500,12 @@ async def create_comment(payload: CommentRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="댓글 내용이 비어 있습니다.")
     ctx = await _context(payload.video_id, fallback_title=payload.video_title)
 
+    if store.has_success(payload.video_id):
+        raise HTTPException(status_code=409, detail={"code": "duplicate_video", "message": "이미 게시한 영상입니다."})
     history = store.recent_texts(30)
     validation = rules.validate_comment(
         text,
+        sources=ctx.evidence_sources(),
         anchors=ctx.anchors(cfg.get("comment.brand", "운명원")),
         history=history,
         brand=cfg.get("comment.brand", "운명원"),
@@ -516,17 +519,11 @@ async def create_comment(payload: CommentRequest) -> dict[str, Any]:
             detail={"code": "rule_violation", "message": "댓글 규칙을 통과하지 못했습니다.", "validation": validation.as_dict()},
         )
 
-    decision = rules.evaluate_posting(
-        video_id=payload.video_id,
-        already_posted=store.has_success(payload.video_id),
-        today_count=store.success_count_today(),
-        daily_max=int(cfg.get("limits.daily_max_comments", 10)),
-    )
+    profile_name = _pick_profile(payload.profile)
+    decision, attempt_id = store.reserve_attempt(payload.video_id, ctx.title or payload.video_title,
+                                                 profile_name, text, int(cfg.get("limits.daily_max_comments", 10)))
     if not decision.ok:
         raise HTTPException(status_code=409, detail={"code": decision.code, "message": decision.message})
-
-    profile_name = _pick_profile(payload.profile)
-    attempt_id = store.create_attempt(payload.video_id, ctx.title or payload.video_title, profile_name, text)
     job = runner.start(
         video_id=payload.video_id,
         video_title=ctx.title or payload.video_title,
@@ -552,7 +549,7 @@ def jobs() -> dict[str, Any]:
 
 @app.get("/api/history")
 def history(limit: int = 60) -> dict[str, Any]:
-    today = store.success_count_today()
+    today = store.posting_decision("", int(cfg.get("limits.daily_max_comments", 10))).today_count
     return {
         "history": store.history(limit=max(1, min(200, limit))),
         "today_count": today,

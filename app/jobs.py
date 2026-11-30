@@ -116,7 +116,7 @@ class JobRunner:
                     job.text,
                     job.emit,
                 )
-                job.status = "success"
+                verified = bool(result.get("verified"))
                 job.result = result
                 job.progress = 100
                 job.step = "done"
@@ -127,16 +127,18 @@ class JobRunner:
                 )
                 self.store.finish_attempt(
                     job.attempt_id,
-                    True,
+                    verified,
+                    unconfirmed=not verified,
                     screenshot=(result.get("screenshots") or [""])[-1],
                     comment_url=result.get("comment_url", ""),
                     profile=job.profile,
                 )
+                job.status = "success" if verified else "unconfirmed"
             except Exception as exc:  # noqa: BLE001 - 실패 사유를 그대로 보여준다
                 message = getattr(exc, "message", None) or str(exc)
                 step = getattr(exc, "step", "") or "error"
                 screenshot = getattr(exc, "screenshot", "") or ""
-                job.status = "failed"
+                uncertain = any(s["step"] == "dispatch" for s in job.steps)
                 job.step = step or "error"
                 job.error = message
                 job.message = message.splitlines()[0][:180]
@@ -145,9 +147,11 @@ class JobRunner:
                 self.store.finish_attempt(
                     job.attempt_id,
                     False,
+                    unconfirmed=uncertain,
                     reason=message[:500],
                     screenshot=screenshot,
                     profile=job.profile,
                 )
+                job.status = "unconfirmed" if uncertain else "failed"
             finally:
                 job.finished_at = _now()

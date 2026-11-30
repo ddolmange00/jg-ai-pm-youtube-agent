@@ -11,22 +11,24 @@
 
 <header class="topbar">
   <div class="brand">
-    <div class="mark">JG</div>
+
     <div class="brand-text">
-      <h1>유튜브 댓글 에이전트</h1>
-      <p>영상 고르기 → 고민 한 줄 → 운명원 유도 댓글 → 크롬 프로필로 실제 게시</p>
+      <h1>댓글 스튜디오</h1>
+
     </div>
   </div>
   <div class="topbar-right">
-    <div class="meter" title="오늘 성공한 댓글 수 / 하루 상한">
-      <span class="meter-label">오늘 게시</span>
+    <div class="meter" title="오늘 사용한 게시 한도 (진행 중·확인 대기 포함)">
+      <span class="meter-label">오늘 사용</span>
       <b id="todayCount">0</b><span class="meter-sep">/</span><span id="dailyMax">10</span>
     </div>
     <div class="chip" id="aiChip" title="AI 초안 사용 가능 여부">AI 확인 중</div>
+    <button class="btn ghost" id="manageProfiles">프로필 관리</button>
     <button class="btn ghost" id="btnSettings">설정</button>
   </div>
 </header>
 
+<div id="liveProgress" role="status" class="hidden"></div>
 <main class="grid">
 
   <!-- ① 영상 불러오기 -->
@@ -35,7 +37,7 @@
       <div class="panel-no">1</div>
       <div>
         <h2>영상 불러오기</h2>
-        <p>최신 연애 관련 영상을 최신순으로 가져옵니다.</p>
+
       </div>
     </div>
 
@@ -76,8 +78,8 @@
     <div class="panel-head">
       <div class="panel-no">2</div>
       <div>
-        <h2>영상 선택 &amp; AI 초안</h2>
-        <p>자막·설명·인기 댓글을 읽고 고민 한 줄과 댓글 초안을 만듭니다.</p>
+        <h2>초안 편집</h2>
+
       </div>
     </div>
 
@@ -100,6 +102,7 @@
         <p id="concernText">—</p>
       </div>
 
+      <figure class="evidence"><figcaption id="evidenceLabel">초안 근거</figcaption><blockquote id="evidenceLine">초안을 기다리는 중</blockquote></figure>
       <details class="comments-box" id="commentsBox">
         <summary>인기 댓글 <span id="commentsCount">0</span>개 보기</summary>
         <ul id="commentsList"></ul>
@@ -109,7 +112,7 @@
         <div class="label">댓글 초안</div>
         <div class="counter"><span id="charCount">0</span> / <span id="charMax">120</span>자</div>
       </div>
-      <textarea id="draftText" class="textarea" rows="5" placeholder="초안이 여기에 생성됩니다. 직접 고쳐도 됩니다."></textarea>
+      <textarea aria-label="댓글 초안" id="draftText" class="textarea" rows="5" placeholder="초안이 여기에 생성됩니다. 직접 고쳐도 됩니다."></textarea>
 
       <div class="row tight">
         <button class="btn primary" id="btnGenerate">다시 생성</button>
@@ -121,7 +124,7 @@
         </select>
       </div>
 
-      <div class="checks" id="checks"></div>
+      <details id="checkDetails"><summary id="checkSummary">게시 전 검사</summary><div class="checks" id="checks"></div></details>
       <div class="notes" id="notes"></div>
 
       <div class="keyline hidden" id="keyline">
@@ -137,26 +140,12 @@
       <div class="panel-no">3</div>
       <div>
         <h2>댓글 달기</h2>
-        <p>크롬 프로필이 열리고, 한 글자씩 입력한 뒤 게시·확인까지 화면에 보입니다.</p>
+
       </div>
     </div>
 
-    <div class="label-row">
-      <span class="label">크롬 프로필</span>
-      <div class="label-actions">
-        <button class="btn ghost small" id="btnRefreshProfiles" title="로그인 후 창을 닫고 이 버튼을 눌러 상태를 갱신합니다">새로고침</button>
-        <label class="switch">
-          <input type="checkbox" id="autoRotate" checked />
-          <span>영상마다 자동 배정</span>
-        </label>
-      </div>
-    </div>
-    <p class="hint profile-hint">
-      <b>[창 열기(로그인)]</b>을 누르면 이 프로필 전용 크롬 창이 열립니다. 뜬 창에서 유튜브에 한 번만 로그인하고
-      <b>창을 닫은 뒤 [새로고침]</b>을 누르면, 그 로그인이 게시할 때까지 그대로 유지됩니다.
-    </p>
-    <div class="profiles" id="profiles"></div>
-
+    <label class="account-select">게시 계정<select id="accountSelect" class="input" aria-label="게시 계정"></select></label>
+    <button class="btn ghost small" id="setupAccount">로그인 및 프로필 관리</button>
     <div class="rulebox">
       <div><span class="dot-ok"></span> 영상당 댓글 1개</div>
       <div><span class="dot-ok"></span> 하루 <b id="ruleDaily">10</b>개 상한 · 오늘 <b id="ruleToday">0</b>개</div>
@@ -170,7 +159,7 @@
 
     <div class="progress-wrap hidden" id="progressWrap">
       <div class="progress"><div class="bar" id="progressBar"></div></div>
-      <div class="progress-msg" id="progressMsg">대기 중</div>
+      <div class="progress-msg" role="status" id="progressMsg">대기 중</div>
       <ol class="steps" id="steps"></ol>
       <div class="result hidden" id="postResult"></div>
     </div>
@@ -206,6 +195,27 @@
 </section>
 
 <!-- 설정 -->
+<dialog id="profileDialog" aria-labelledby="profileHeading">
+  <div class="dialog-body">
+    <div class="dialog-head"><h2 id="profileHeading">프로필 관리</h2><button id="closeProfiles" class="btn ghost">닫기</button></div>
+    <div class="label-row">
+      <span class="label">크롬 프로필</span>
+      <div class="label-actions">
+        <button class="btn ghost small" id="btnRefreshProfiles" title="로그인 후 창을 닫고 이 버튼을 눌러 상태를 갱신합니다">새로고침</button>
+        <label class="switch">
+          <input type="checkbox" id="autoRotate" checked />
+          <span>영상마다 자동 배정</span>
+        </label>
+      </div>
+    </div>
+    <p class="hint profile-hint">
+      <b>[창 열기(로그인)]</b>을 누르면 이 프로필 전용 크롬 창이 열립니다. 뜬 창에서 유튜브에 한 번만 로그인하고
+      <b>창을 닫은 뒤 [새로고침]</b>을 누르면, 그 로그인이 게시할 때까지 그대로 유지됩니다.
+    </p>
+    <div class="profiles" id="profiles"></div>
+
+  </div>
+</dialog>
 <dialog id="settingsDialog">
   <form method="dialog" class="dialog-body" id="settingsForm">
     <div class="dialog-head">

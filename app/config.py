@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import copy
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+RESOURCE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = (Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "JGCommentStudio"
+            if getattr(sys, "frozen", False) else RESOURCE_DIR)
 CONFIG_PATH = BASE_DIR / "config.yaml"
-EXAMPLE_PATH = BASE_DIR / "config.example.yaml"
+EXAMPLE_PATH = RESOURCE_DIR / "config.example.yaml"
 ENV_PATH = BASE_DIR / ".env"
 
 DEFAULTS: dict[str, Any] = {
@@ -192,6 +195,7 @@ def load_config(force: bool = False) -> Config:
                 raw = {}
             # 최초 실행 시 config.yaml 을 만들어 둔다 (설정 화면 저장 대비)
             try:
+                CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
                 CONFIG_PATH.write_text(EXAMPLE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
             except Exception:
                 pass

@@ -30,6 +30,20 @@ const S = {
   jobTimer: null,
 };
 
+let selection = 0;
+let generation = 0;
+const drafts = new Map();
+const edits = new Map();
+function draftRequest(id, provider, fresh = false, previous = "") {
+  const key = JSON.stringify([id, provider]);
+  if (!fresh && drafts.has(key)) return drafts.get(key);
+  const request = api("/api/draft", {method: "POST", body: JSON.stringify({video_id: id, provider, previous})});
+  drafts.set(key, request);
+  request.catch(() => { if (drafts.get(key) === request) drafts.delete(key); });
+  return request;
+}
+function usable(p) { return p.ready && p.logged_in !== false; }
+
 /* ── 공통 ─────────────────────────────────────────────── */
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -103,6 +117,16 @@ async function loadStatus() {
 
 function renderProfiles() {
   const box = $("#profiles");
+  const select = $("#accountSelect");
+  const ready = S.profiles.filter(usable);
+  if (!S.autoRotate && !ready.some(p => p.name === S.selectedProfile)) S.selectedProfile = ready[0]?.name || "";
+  select.replaceChildren(new Option("준비된 프로필에서 자동 배정", "auto"));
+  for (const p of S.profiles) {
+    const option = new Option(p.name + (usable(p) ? "" : " · 로그인 필요"), p.name);
+    option.disabled = !usable(p);
+    select.add(option);
+  }
+  select.value = S.autoRotate ? "auto" : S.selectedProfile;
   box.innerHTML = "";
   if (!S.profiles.length) {
     box.appendChild(el("div", "empty", "프로필 정보를 읽는 중입니다."));
@@ -169,6 +193,7 @@ function renderProfiles() {
       row.addEventListener("click", () => {
         S.selectedProfile = p.name;
         renderProfiles();
+        updatePostState();
       });
     }
     box.appendChild(row);
@@ -226,6 +251,11 @@ function renderVideoList(videos, mode) {
   }
   videos.forEach((v) => {
     const card = el("div", `vcard${S.selectedId === v.video_id ? " selected" : ""}`);
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectVideo(v); }
+    });
     card.dataset.id = v.video_id;
     const vph = v.views_per_hour ? Math.round(v.views_per_hour) : null;
     const badges = [];
@@ -305,10 +335,7 @@ async function generateFreshDrafts(videos) {
       slot.classList.remove("hidden");
       slot.innerHTML = '<span class="muted">초안 생성 중…</span>';
       try {
-        const res = await api("/api/draft", {
-          method: "POST",
-          body: JSON.stringify({ video_id: v.video_id }),
-        });
+        const res = await draftRequest(v.video_id, $("#provider").value);
         slot.innerHTML = `<div class="mini-draft">${esc(res.comment || "")}</div>`;
       } catch (err) {
         slot.innerHTML = `<span class="muted">초안 생성 실패: ${esc(err.message)}</span>`;
@@ -344,6 +371,15 @@ async function loadUrl() {
 
 /* ── ② 초안 ───────────────────────────────────────────── */
 async function selectVideo(video) {
+  const revision = ++selection;
+  ++generation;
+  $("#draftText").disabled = true;
+  $("#btnGenerate").disabled = true;
+  $("#evidenceLine").textContent = "원문을 읽는 중…";
+  $("#evidenceLabel").textContent = "초안 근거";
+  $("#checkSummary").textContent = "게시 전 검사";
+  S.posting = null;
+  S.hasComment = false;
   S.selectedId = video.video_id;
   S.selectedVideo = video;
   document.querySelectorAll(".vcard").forEach((c) =>
@@ -378,10 +414,12 @@ async function selectVideo(video) {
 
   try {
     const ctx = await api(`/api/videos/${encodeURIComponent(video.video_id)}/context`);
+    if (revision !== selection) return;
     S.context = ctx;
     renderContext(ctx);
-    await generateDraft();
+    await generateDraft(false);
   } catch (err) {
+    if (revision !== selection) return;
     $("#concernText").textContent = "영상 맥락을 읽지 못했습니다.";
     toast(err.message, "bad");
   }
@@ -412,17 +450,22 @@ function renderNotes(notes) {
   (notes || []).slice(0, 4).forEach((n) => box.appendChild(el("div", "note", esc(n))));
 }
 
-async function generateDraft() {
+async function generateDraft(fresh = true) {
   if (!S.selectedId) return;
+  const id = S.selectedId;
+  const revision = ++generation;
+  const provider = $("#provider").value;
   const btn = $("#btnGenerate");
   btn.disabled = true;
+  $("#draftText").disabled = true;
+  S.validation = null;
+  updatePostState();
   btn.textContent = "생성 중…";
   try {
-    const res = await api("/api/draft", {
-      method: "POST",
-      body: JSON.stringify({ video_id: S.selectedId, provider: $("#provider").value }),
-    });
-    S.draft = res.comment || "";
+    const res = await draftRequest(id, provider, Boolean(fresh), fresh ? $("#draftText").value : "");
+    if (revision !== generation) return;
+    if (fresh) edits.delete(id);
+    S.draft = edits.get(id) ?? res.comment ?? "";
     S.validation = res.validation;
     $("#draftText").value = S.draft;
     $("#concernText").textContent = res.concern || "—";
@@ -434,15 +477,17 @@ async function generateDraft() {
         : "로컬 생성 초안";
     $("#tagAI").textContent = label;
     $("#tagAI").className = "tag " + (res.provider === "local" ? "warn" : "ok");
-    renderNotes(res.context_notes || []);
+    renderNotes([...(res.context_notes || []), ...(res.notes || [])]);
     updateCharCount();
     const keys = S.settings && S.settings.ai_keys;
     $("#keyline").classList.toggle("hidden", Boolean((keys && (keys.openai || keys.gemini))));
   } catch (err) {
-    toast(err.message, "bad");
+    if (revision === generation) toast(err.message, "bad");
   } finally {
+    if (revision !== generation) return;
     btn.disabled = false;
     btn.textContent = "다시 생성";
+    $("#draftText").disabled = false;
     await validateNow();
   }
 }
@@ -451,6 +496,19 @@ function renderChecks(validation, posting) {
   const box = $("#checks");
   box.innerHTML = "";
   if (!validation) return;
+  const evidence = validation.stats?.evidence;
+  $("#evidenceLabel").textContent = evidence?.source ? evidence.source + " · 초안에 사용한 구절" : "초안 근거";
+  const line = $("#evidenceLine");
+  line.replaceChildren();
+  if (evidence?.phrase) {
+    const idx = evidence.line.indexOf(evidence.phrase);
+    const mark = document.createElement("mark");
+    mark.textContent = evidence.phrase;
+    line.append(evidence.line.slice(0, idx), mark, evidence.line.slice(idx + evidence.phrase.length));
+  } else line.textContent = "원문과 연결되는 구절을 확인해 주세요.";
+  const failures = validation.checks.filter(c => !c.ok).length;
+  $("#checkSummary").textContent = failures ? `수정 필요 · ${failures}개 항목` : "문장 검사 통과";
+  $("#checkDetails").open = Boolean(failures);
   (validation.checks || []).forEach((c) => {
     const row = el("div", `check ${c.ok ? "ok" : "bad"}`);
     row.innerHTML = `<span class="ico">${c.ok ? "✓" : "!"}</span>
@@ -480,16 +538,23 @@ function updateCharCount() {
 /* 입력할 때마다 규칙 검사 (0.5초 디바운스) */
 let validateTimer = null;
 function scheduleValidate() {
+  edits.set(S.selectedId, $("#draftText").value);
+  S.validation = null;
+  updatePostState();
   clearTimeout(validateTimer);
   validateTimer = setTimeout(validateNow, 500);
 }
 
 async function validateNow() {
+  const revision = selection;
+  const draftRevision = generation;
   if (!S.selectedId) return;
   const text = $("#draftText").value.trim();
   if (!text) {
     S.validation = null;
     $("#checks").innerHTML = "";
+    $("#evidenceLine").textContent = "초안을 입력해 주세요.";
+    $("#checkSummary").textContent = "게시 전 검사";
     updatePostState();
     return;
   }
@@ -498,6 +563,7 @@ async function validateNow() {
       method: "POST",
       body: JSON.stringify({ video_id: S.selectedId, text }),
     });
+    if (revision !== selection || draftRevision !== generation || text !== $("#draftText").value.trim()) return;
     S.validation = res.validation;
     S.posting = res.posting;
     S.hasComment = Boolean(res.posting && res.posting.code === "duplicate_video");
@@ -516,6 +582,7 @@ function updatePostState() {
   const reasons = [];
   if (!S.selectedId) reasons.push("영상을 선택하세요.");
   if (!S.validation || !S.validation.ok) reasons.push("초안이 규칙을 통과해야 합니다.");
+  if (S.posting?.ok === false && !S.hasComment) reasons.push(S.posting.message);
   if (S.hasComment) reasons.push("이미 이 영상에 댓글을 달았습니다.");
   if (S.today >= S.dailyMax) reasons.push(`오늘 상한(${S.dailyMax}개)에 도달했습니다.`);
   const readyProfiles = (S.profiles || []).filter((p) => p.ready && p.logged_in !== false);
@@ -575,25 +642,28 @@ function pollJob(jobId) {
       const job = await api(`/api/jobs/${jobId}`);
       $("#progressBar").style.width = `${job.progress}%`;
       $("#progressMsg").textContent = job.message;
+      $("#liveProgress").classList.toggle("hidden", job.status !== "running");
+      $("#liveProgress").textContent = job.profile + " · " + job.message;
       const steps = $("#steps");
       steps.innerHTML = "";
       job.steps.forEach((s, i) => {
         const li = el("li", i === job.steps.length - 1 ? "done" : "", esc(s.message));
         steps.appendChild(li);
       });
-      if (job.status === "success") {
+      if (["success", "unconfirmed"].includes(job.status)) {
         clearInterval(S.jobTimer);
         S.posting = false;
         S.busy = false;
-        S.hasComment = true;
+        S.hasComment = job.video_id === S.selectedId;
         const url = job.result && job.result.comment_url;
         const shot = job.result && job.result.screenshots && job.result.screenshots.slice(-1)[0];
         const box = $("#postResult");
         box.classList.remove("hidden");
-        box.className = "result ok";
-        box.innerHTML = `게시 완료 · <a href="${esc(url || "#")}" target="_blank" rel="noreferrer">댓글 보기 ↗</a>
-          ${shot ? `<div><a href="/${esc(shot)}" target="_blank">성공 화면 캡처 보기</a></div>` : ""}`;
-        toast("게시 완료 · 내 댓글이 확인되었습니다.", "ok");
+        const verified = job.status === "success";
+        box.className = verified ? "result ok" : "result";
+        box.innerHTML = `${verified ? "게시 확인됨" : "요청 전송 · 노출 확인 대기"} · <a href="${esc(url || ("https://www.youtube.com/watch?v=" + encodeURIComponent(job.video_id)))}" target="_blank" rel="noreferrer">${url ? "댓글 보기" : "영상 열기"} ↗</a>
+          ${shot ? `<div><a href="/${esc(shot)}" target="_blank">화면 캡처 보기</a></div>` : ""}`;
+        toast(verified ? "게시한 댓글을 확인했습니다." : "노출 확인 대기 · 중복 게시를 막았습니다.");
         loadStatus();
         loadHistory();
         updatePostState();
@@ -616,6 +686,7 @@ function pollJob(jobId) {
       S.posting = false;
       S.busy = false;
       updatePostState();
+      $("#liveProgress").classList.add("hidden");
       toast("진행 상태를 읽지 못했습니다: " + err.message, "bad");
     }
   };
@@ -641,7 +712,7 @@ async function loadHistory() {
       return;
     }
     data.history.forEach((h) => {
-      const label = { success: "성공", failed: "실패", pending: "진행중" }[h.status] || h.status;
+      const label = { success: "성공", failed: "실패", pending: "진행중", unconfirmed: "확인 대기" }[h.status] || h.status;
       const tr = el("tr");
       tr.innerHTML = `
         <td class="t">${esc(h.posted_at_kst || h.created_at_kst)}</td>
@@ -799,3 +870,23 @@ setInterval(() => {
 window.addEventListener("focus", () => {
   if (!S.busy) loadStatus();
 });
+
+function openProfileManager() {
+  $("#profileDialog").showModal();
+  loadStatus();
+}
+$("#manageProfiles").onclick = openProfileManager;
+$("#setupAccount").onclick = openProfileManager;
+$("#closeProfiles").onclick = () => $("#profileDialog").close();
+$("#accountSelect").onchange = async event => {
+  const selected = event.target.value;
+  const auto = selected === "auto";
+  try {
+    await api("/api/config", {method: "POST", body: JSON.stringify({auto_rotate: auto})});
+    S.autoRotate = auto;
+    S.selectedProfile = selected;
+    $("#autoRotate").checked = auto;
+    renderProfiles();
+    updatePostState();
+  } catch (err) { toast(err.message, "bad"); await loadStatus(); }
+};
