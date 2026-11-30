@@ -67,7 +67,7 @@ rem --------------------------------------------------
 rem 3. Python packages
 rem --------------------------------------------------
 echo [2/4] Checking packages - first run takes 1 to 3 minutes
-"%VPY%" -c "import ast, fastapi, uvicorn, yaml, requests, yt_dlp, playwright, tzdata, webview" >nul 2>nul
+"%VPY%" -c "import ast, fastapi, uvicorn, yaml, requests, yt_dlp, playwright, tzdata, PySide6.QtWebEngineWidgets" >nul 2>nul
 if not errorlevel 1 goto deps_ready
 
 echo       Installing packages. Please wait and keep this window open.

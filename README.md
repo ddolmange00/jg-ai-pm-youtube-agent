@@ -35,7 +35,7 @@
 
 ## 2. 실행 방법 (Windows)
 
-Windows 소스판은 `run.bat`를 더블클릭하면 댓글 스튜디오 전용 창이 열립니다. WebView2 런타임과 Chrome이 필요합니다.
+Windows 소스판은 `run.bat`를 더블클릭하면 댓글 스튜디오 전용 창이 열립니다. 편집 창은 패키지에 포함된 Qt WebEngine으로 열립니다. 유튜브 프로필을 열 때는 설치된 Chrome을 사용합니다.
 배포 폴더는 `build-windows.bat`로 만들 수 있습니다. `dist/CommentStudio` 폴더 전체를 옮겨 `CommentStudio.exe`를 실행합니다.
 배포판은 Python을 포함하고, 설정·기록·프로필을 `%LOCALAPPDATA%/JGCommentStudio`에 저장합니다.
 개발용 브라우저 화면은 `python run.py`로 열 수 있습니다.
