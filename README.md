@@ -124,10 +124,10 @@ YOUTUBE_API_KEY=AIza...   # 선택: 유튜브 댓글·통계를 API로 받을 �
 
 | 규칙 | 구현 위치 | 동작 |
 |---|---|---|
-| 영상당 댓글 1개 | `app/rules.py: evaluate_posting` + `app/db.py: has_success` | 이미 성공한 영상이면 409로 차단 |
-| 하루 게시 상한 | `app/db.py: success_count_today` (KST 기준) | 상한 도달 시 409, 대시보드에서 1~100 사이로 변경 |
+| 영상당 댓글 1개 | `app/db.py: reserve_attempt` | 진행 중·확인 대기·성공 영상은 DB 예약 시 차단 |
+| 하루 게시 상한 | `app/db.py: posting_decision` (KST 기준) | 상한 도달 시 409, 대시보드에서 1~100 사이로 변경 |
 | 글자수 40~120자 | `app/rules.py: check_length` | 생성·수정·게시 직전 모두 같은 함수 |
-| 구체적 장면 언급 | `check_specific` + `build_anchors` | 제목·자막·댓글에서 뽑은 앵커를 실제로 인용해야 통과 |
+| 구체적 장면 언급 | `find_evidence` | 자막(없으면 제목·설명)의 연속 구절과 실제 초안의 일치를 확인 |
 | 영상마다 다른 문장 | `check_unique` | 이전 댓글과 80% 이상 비슷하면 차단 |
 | 링크·해시태그 금지 | `check_links`, `check_hashtags` | 정규식으로 차단 |
 | '운명원' 이용 후기 사칭 금지 | `check_fake_review` | "운명원에서 봤는데/받았는데/다녀왔" 등 차단 |

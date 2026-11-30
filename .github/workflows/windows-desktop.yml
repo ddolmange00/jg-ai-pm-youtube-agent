@@ -24,6 +24,27 @@ jobs:
         shell: cmd
       - run: .venv\Scripts\python -m pytest -q
         shell: cmd
+      - name: Open the packaged desktop window
+        shell: pwsh
+        run: |
+          $studio = Start-Process ".\dist\CommentStudio\CommentStudio.exe" -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            do {
+              Start-Sleep -Seconds 2
+              $studio.Refresh()
+              if ($studio.HasExited) { throw "Desktop exited before showing its window" }
+            } until ($studio.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+            if ($studio.MainWindowHandle -eq 0) { throw "Desktop window did not open" }
+            $port = (Get-NetTCPConnection -OwningProcess $studio.Id -State Listen |
+              Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -First 1).LocalPort
+            if (!(Invoke-RestMethod "http://127.0.0.1:$port/api/health").ok) { throw "Health check failed" }
+            if ((Invoke-WebRequest "http://127.0.0.1:$port/").Content -notmatch 'accountSelect') {
+              throw "Desktop editor assets are missing"
+            }
+          } finally {
+            if (!$studio.HasExited) { Stop-Process -Id $studio.Id }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: CommentStudio-Windows-x64

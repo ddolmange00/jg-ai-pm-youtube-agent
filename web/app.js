@@ -642,6 +642,8 @@ function pollJob(jobId) {
       const job = await api(`/api/jobs/${jobId}`);
       $("#progressBar").style.width = `${job.progress}%`;
       $("#progressMsg").textContent = job.message;
+      $("#liveProgress").classList.toggle("hidden", job.status !== "running");
+      $("#liveProgress").textContent = job.profile + " · " + job.message;
       const steps = $("#steps");
       steps.innerHTML = "";
       job.steps.forEach((s, i) => {
@@ -684,6 +686,7 @@ function pollJob(jobId) {
       S.posting = false;
       S.busy = false;
       updatePostState();
+      $("#liveProgress").classList.add("hidden");
       toast("진행 상태를 읽지 못했습니다: " + err.message, "bad");
     }
   };

@@ -134,7 +134,7 @@ def _evidence_candidates(ctx: Any) -> list[tuple[str, str]]:
     candidates = []
     for label, line in ctx.evidence_sources():
         words = line.strip().split()
-        if not words:
+        if not words or re.search(r"구독.{0,4}좋아요|좋아요.{0,4}구독|시청해 주셔서|자막 제공", line):
             continue
         quote = " ".join(words[:7])
         while len(quote) > 38 and " " in quote:

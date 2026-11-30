@@ -541,3 +541,9 @@ summary { cursor: pointer; }
   .row .input { flex: 1 1 8rem; }
   .row .select { flex: 0 1 auto; }
 }
+
+#liveProgress { display: none; }
+@media (max-width: 1019px) {
+  #liveProgress { display: block; position: fixed; bottom: 10px; left: 12px; right: 12px;
+    padding: 10px 14px; background: var(--teal-dark); color: white; border-radius: 8px; z-index: 30; }
+}
