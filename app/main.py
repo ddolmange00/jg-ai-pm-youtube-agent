@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from . import ai, profiles, rules, youtube
 from .config import BASE_DIR, load_config
@@ -211,12 +211,10 @@ def _settings_view() -> dict[str, Any]:
 
 
 def _persona(name: str) -> str:
+    """프로필(계정)에 저장된 말투·페르소나. 설정 한 곳(profiles.items)만 본다."""
     if not name:
         return ""
-    for item in cfg.get("profiles.items", []) or []:
-        if str(item.get("name", "")).strip() == name:
-            return str(item.get("persona", "") or "").strip()
-    return ""
+    return profiles.profile_persona(cfg, name)
 
 
 def _history_for(profile: str = "") -> list[str]:
@@ -338,6 +336,8 @@ def get_profiles() -> dict[str, Any]:
 
 @app.post("/api/profiles/{name}/sync")
 async def sync_profile(name: str, force: bool = False) -> dict[str, Any]:
+    if name not in profiles.profile_names(cfg):
+        raise HTTPException(status_code=404, detail=f"'{name}' 프로필은 설정(config.yaml profiles.items)에 없습니다.")
     result = await asyncio.to_thread(profiles.sync_profile, cfg, name, force=force)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("message", "프로필 복사에 실패했습니다."))
@@ -589,6 +589,8 @@ async def make_account_drafts(payload: AccountsDraftRequest) -> dict[str, Any]:
 
 @app.post("/api/draft/refine")
 async def refine(payload: RefineRequest) -> dict[str, Any]:
+    if not str(payload.text or "").strip():
+        raise HTTPException(status_code=400, detail="다듬을 댓글이 비어 있습니다.")
     ctx = await _context(payload.video_id)
     result = await asyncio.to_thread(
         ai.refine_draft,

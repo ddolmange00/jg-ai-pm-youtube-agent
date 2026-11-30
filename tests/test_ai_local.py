@@ -108,6 +108,60 @@ def test_concern_is_one_line(cfg):
     assert len(concern) <= 80
 
 
+def test_generate_variants_are_three_distinct_lines(cfg):
+    variants = ai.generate_variants(CONFIGS[0], cfg, count=3, provider="local")
+    assert len(variants) == 3
+    texts = [v["comment"] for v in variants]
+    assert len(set(texts)) == 3
+    # 인용구(앞머리)까지 다르면 3안 비교에서 한눈에 구분된다
+    assert len({ai._lead_signature(t) for t in texts}) == 3
+    for item in variants:
+        assert item["validation"]["ok"] is True
+        assert 40 <= len(item["comment"]) <= 120
+
+
+def test_generate_variants_apply_casual_persona(cfg):
+    variants = ai.generate_variants(
+        CONFIGS[1], cfg, count=2, persona="20대 반말, 툴툴대는 친구", provider="local"
+    )
+    assert len(variants) == 2
+    assert all(v["persona"].startswith("20대") for v in variants)
+    assert all("다" in v["comment"] or "어" in v["comment"] for v in variants)
+
+
+def test_generate_for_personas_makes_one_per_account(cfg):
+    drafts = ai.generate_for_personas(
+        CONFIGS[0],
+        cfg,
+        [("유튜브1", "30대 초반 직장인, 담담한 존댓말"), ("유튜브2", "20대 반말, 툴툴대는 친구")],
+        provider="local",
+    )
+    assert [d["profile"] for d in drafts] == ["유튜브1", "유튜브2"]
+    assert drafts[0]["comment"] != drafts[1]["comment"]
+    assert all(d["validation"]["ok"] for d in drafts)
+
+
+def test_refine_keeps_brand_and_adds_no_link(cfg):
+    ctx = CONFIGS[1]
+    original = ai.compose_local(ctx, cfg)
+    result = ai.refine_draft(ctx, cfg, original, provider="local")
+    assert result["validation"]["ok"] is True
+    assert "운명원" in result["comment"]
+    assert "http" not in result["comment"]
+    assert "before" in result and "changed" in result
+
+
+def test_refine_strips_report_style_openers(cfg):
+    ctx = CONFIGS[0]
+    text = (
+        "결론적으로 ‘장기연애를 하다가도 상대가 결혼 생각이’ 이 장면이 인상적이었습니다. "
+        "많은 도움이 되었습니다. 운명원에서 연애사주를 봐도 좋을 것 같습니다."
+    )
+    result = ai.refine_draft(ctx, cfg, text, provider="local")
+    assert "결론적으로" not in result["comment"]
+    assert "많은 도움이" not in result["comment"]
+
+
 def test_prompt_contains_context_and_rules(cfg):
     ctx = CONFIGS[1]
     anchors = ctx.anchors("운명원")

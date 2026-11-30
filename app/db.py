@@ -205,7 +205,8 @@ class Store:
         if profile:
             items = [item for item in items if item["profile"] == profile]
         if days and days > 0:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            # '오늘'=1일 은 오늘 하루만, '7일' 은 오늘 포함 7일. (집계와 같은 기준)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days - 1)
             cutoff_date = cutoff.astimezone(KST).date().isoformat()
             items = [
                 item

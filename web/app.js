@@ -259,6 +259,7 @@ function renderSettingsProfiles() {
       <input class="profile-persona" data-profile="${esc(p.name)}" value="${esc(p.persona || "")}" placeholder="말투·페르소나 (예: 20대 직장인, 담담한 존댓말)" />
       <div class="profile-actions">
         <button class="btn btn-ghost" data-act="open" data-profile="${esc(p.name)}">창 열기</button>
+        <button class="btn btn-ghost" data-act="copy" data-profile="${esc(p.name)}" title="기존 크롬 프로필을 이 앱 전용 폴더로 복사합니다(보조). 보통은 [창 열기]로 로그인하면 됩니다.">복사</button>
         <button class="btn btn-ghost danger" data-act="delete" data-profile="${esc(p.name)}">삭제</button>
       </div>`;
     box.appendChild(row);
@@ -284,6 +285,29 @@ async function openProfileWindow(name) {
     const data = await api(`/api/profiles/${encodeURIComponent(name)}/open`, { method: "POST" });
     toast(data.message || "크롬 창을 열었습니다.", "ok");
     await loadStatus();
+  } catch (err) {
+    toast(err.message, "bad");
+  }
+}
+
+async function syncProfile(name) {
+  const p = profileByName(name);
+  if (
+    p &&
+    p.ready &&
+    p.logged_in === true &&
+    !confirm(
+      `${name} 프로필을 크롬 원본에서 다시 복사할까요?\n지금 로그인된 상태가 복사한 쿠키로 바뀌며, 그 복사본이 복호화되지 않으면 로그인이 풀릴 수 있습니다.`
+    )
+  ) {
+    return;
+  }
+  try {
+    const data = await api(`/api/profiles/${encodeURIComponent(name)}/sync`, { method: "POST" });
+    toast(data.message || "복사했습니다.", "ok");
+    if (data.profiles) S.profiles = data.profiles;
+    await loadStatus();
+    renderSettingsProfiles();
   } catch (err) {
     toast(err.message, "bad");
   }
@@ -1353,6 +1377,7 @@ $("#settingsProfiles").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-act]");
   if (!btn) return;
   if (btn.dataset.act === "open") openProfileWindow(btn.dataset.profile);
+  if (btn.dataset.act === "copy") syncProfile(btn.dataset.profile);
   if (btn.dataset.act === "delete") deleteProfile(btn.dataset.profile);
 });
 

@@ -210,7 +210,6 @@ def check_unique(text: str, history: Iterable[str], threshold: float = 0.8) -> C
     if not target:
         return Check("unique", "영상마다 다른 문장", False, "내용이 비어 있습니다.")
     worst = 0.0
-    worst_text = ""
     for prev in history:
         prev_squashed = _squash(prev)
         if not prev_squashed:
@@ -219,7 +218,7 @@ def check_unique(text: str, history: Iterable[str], threshold: float = 0.8) -> C
             return Check("unique", "영상마다 다른 문장", False, "이전에 쓴 댓글과 완전히 같습니다.")
         ratio = SequenceMatcher(None, prev_squashed, target).ratio()
         if ratio > worst:
-            worst, worst_text = ratio, prev
+            worst = ratio
     if worst >= threshold:
         return Check(
             "unique",

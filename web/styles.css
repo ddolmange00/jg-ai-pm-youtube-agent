@@ -703,6 +703,7 @@ select.input { cursor: pointer; }
   box-shadow: var(--shadow-sm);
 }
 .context-sub { margin-top: 3px; font-size: 10.5px; color: var(--muted); line-height: 1.4; }
+.context-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .ctx-tabs { display: flex; gap: 4px; margin: 10px 0 8px; padding: 3px; border-radius: 9px; background: var(--surface-3); }
 .ctx-tab {
   flex: 1;

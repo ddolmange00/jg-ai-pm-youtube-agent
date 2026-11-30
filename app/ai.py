@@ -265,7 +265,6 @@ def _one_line(text: str) -> str:
 def local_concern(ctx: Any, anchors: list[str]) -> str:
     """영상 속 고민을 한 줄로. (제목이 질문이면 질문을 고민 문장으로 바꾼다)"""
     title = _clean_title(ctx.title, 40)
-    keyword = anchors[0] if anchors else "연애"
     if title.endswith("?"):
         core = title.rstrip("? ").strip()
         if core.endswith("해야 해"):
@@ -533,6 +532,26 @@ def _variant_validate(ctx: Any, cfg: Any, text: str, history: list[str]) -> rule
     )
 
 
+LEAD_QUOTE_RE = re.compile(r"^[\u2018'\"]([^\u2019'\"]{2,40})[\u2019'\"]")
+
+
+def _lead_signature(text: str) -> str:
+    """문장 앞머리 서명(인용한 구절). 3안이 눈에 띄게 달라 보이게 하는 기준."""
+    normalized = rules.normalize(text)
+    match = LEAD_QUOTE_RE.match(normalized)
+    return match.group(1) if match else normalized[:10]
+
+
+def _looks_repeated(text: str, existing: list[str]) -> bool:
+    """이미 만든 안과 인용구가 같거나 문장이 80% 이상 비슷하면 True."""
+    if not existing:
+        return False
+    if rules.check_unique(text, existing).ok is False:
+        return True
+    signature = _lead_signature(text)
+    return bool(signature) and any(_lead_signature(other) == signature for other in existing)
+
+
 def generate_variants(
     ctx: Any,
     cfg: Any,
@@ -598,8 +617,10 @@ def generate_variants(
             notes.append(f"{provider_name} 키가 없어 로컬 생성기로 만들었습니다.")
 
     # AI가 부족하면 로컬 생성기로 채운다 (항상 count 개를 보장)
+    # 1차: 인용구·문장이 겹치는 안은 버리고, 눈에 띄게 다른 안만 모은다.
     attempt = 0
-    while len(variants) < count and attempt < count * 4:
+    budget = max(8, count * 8)
+    while len(variants) < count and attempt < budget:
         draft = generate_draft(
             ctx,
             cfg,
@@ -612,7 +633,38 @@ def generate_variants(
         if not draft["validation"].get("ok"):
             continue
         text = draft["comment"]
-        if any(rules.check_unique(text, [v["comment"]]).ok is False for v in variants):
+        if _looks_repeated(text, [item["comment"] for item in variants]):
+            continue
+        variants.append(
+            {
+                "concern": draft["concern"],
+                "comment": text,
+                "provider": "local",
+                "persona": persona,
+                "validation": draft["validation"],
+                "anchors": draft.get("anchors", anchors[:12]),
+                "notes": notes + draft.get("notes", []),
+            }
+        )
+        seen.append(text)
+
+    # 2차: 인용구까지 다르게 만들다 자리가 모자라면, 문장만 겹치지 않게 채운다.
+    #      (제목만 있는 영상처럼 인용할 게 하나뿐일 때도 서로 다른 문장이 나오도록 더 까다롭게)
+    while len(variants) < count and attempt < budget * 3:
+        draft = generate_draft(
+            ctx,
+            cfg,
+            history=seen,
+            provider="local",
+            persona=persona,
+            variant=attempt,
+        )
+        attempt += 1
+        if not draft["validation"].get("ok"):
+            continue
+        text = draft["comment"]
+        existing = [item["comment"] for item in variants]
+        if existing and rules.check_unique(text, existing, threshold=0.6).ok is False:
             continue
         variants.append(
             {
