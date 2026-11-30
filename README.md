@@ -157,7 +157,7 @@ agent-dashboard/
 │  ├─ db.py          # SQLite (실행 기록·중복·캐시·설정)
 │  └─ config.py      # 설정 로딩(.env 포함)
 ├─ web/              # 대시보드 (index.html · styles.css · app.js)
-├─ tests/            # pytest 70개
+├─ tests/            # pytest 73개
 ├─ profiles/         # 크롬 프로필 복사본 (Git 제외)
 ├─ logs/screenshots/ # 실패·성공 화면 캡처 (Git 제외)
 └─ data/agent.db     # 실행 기록 (Git 제외)
@@ -173,8 +173,8 @@ API 엔드포인트 문서: 실행 후 `http://127.0.0.1:8765/api/docs`
 python -m pip install -r requirements.txt
 python -m pytest -q
 ```
-* 70개 테스트 / 네트워크·크롬 없이 실행
-* 규칙 검증기(글자수·금지어·후기 사칭·중복·일일 상한), AI 교정 루프, 크롬 프로필 복사, API 전체 흐름(검색 → 초안 → 게시 → 기록)을 검증합니다.
+* 73개 테스트 / 네트워크·크롬 없이 실행
+* 규칙 검증기(글자수·금지어·후기 사칭·중복·일일 상한), AI 교정 루프, 크롬 프로필 복사, API 전체 흐름(검색 → 초안 → 게시 → 기록), KST 시간대 폴백(`tzdata` 없는 Windows)을 검증합니다.
 
 ---
 

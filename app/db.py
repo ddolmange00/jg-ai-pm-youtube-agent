@@ -4,12 +4,26 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-KST = ZoneInfo("Asia/Seoul")
+
+def _kst() -> tzinfo:
+    """한국 표준시.
+
+    Windows 파이썬에는 tzdata 가 기본 포함되지 않아 ZoneInfo("Asia/Seoul") 가
+    ZoneInfoNotFoundError 로 죽는다. 한국 표준시는 연중 UTC+9 고정이라
+    timezone(timedelta(hours=9)) 와 완전히 동일하므로 그쪽으로 폴백한다.
+    """
+    try:
+        return ZoneInfo("Asia/Seoul")
+    except ZoneInfoNotFoundError:  # tzdata 미설치 (주로 Windows)
+        return timezone(timedelta(hours=9))
+
+
+KST = _kst()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS comments (
