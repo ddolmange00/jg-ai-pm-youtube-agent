@@ -1,0 +1,76 @@
+# ─────────────────────────────────────────────────────────────
+# JG 유튜브 댓글 에이전트 · 설정 파일
+# 이 파일을 같은 폴더에 config.yaml 로 복사해서 쓰세요.
+# (run.bat / run.sh 가 없으면 자동으로 만들어 줍니다)
+# API 키는 여기 적어도 되지만 .env 에 두는 편이 안전합니다.
+# ─────────────────────────────────────────────────────────────
+
+server:
+  host: 127.0.0.1
+  port: 8765
+
+# ① 영상 불러오기
+search:
+  keyword: 연애                 # 기본 검색어
+  queries:                      # '영상 불러오기' 때 함께 돌리는 검색어 (최신순)
+    - 연애
+    - 연애 상담
+    - 연애 고민
+    - 썸
+  limit: 12                     # 목록에 띄울 영상 수
+  region: KR
+  lang: ko
+  days: 30                      # 최근 N일 안에 올라온 영상 위주로 볼 때 (표시용)
+
+# '연애' 키워드 뜨기 직전 영상 찾기 (가점)
+fresh:
+  min_views: 1000
+  max_views: 5000
+  min_views_per_hour: 150
+  max_age_hours: 72             # 너무 오래된 영상은 제외
+  max_candidates: 4             # 조건 통과 영상 중 초안까지 만들 개수
+  drafts: true                  # 조건 통과 영상은 초안까지 자동 생성
+
+# ② 댓글 초안 규칙
+comment:
+  min_chars: 40
+  max_chars: 120
+  brand: 운명원
+  tone: "영상을 끝까지 본 시청자가 자기 생각을 툭 던지듯"
+  extra_forbidden: []           # 추가 금지어가 있으면 여기에
+
+# ③ 댓글 달기 · 프로필
+profiles:
+  auto_rotate: true             # 영상마다 유튜브1 → 2 → 3 순환 배정
+  chrome_channel: chrome        # 실제 크롬 실행 파일 사용 (쿠키 복호화 유지)
+  headless: false               # 반드시 false: 화면에 보이게 실행
+  typing_delay_ms: 90           # 한 글자씩 입력 사이 간격
+  slow_mo: 60                   # playwright 동작 사이 지연(ms) — 화면 확인용
+  items:
+    - name: 유튜브1
+      source_dir: ""            # 비우면 크롬 '유튜브1' 프로필을 자동으로 찾습니다
+    - name: 유튜브2
+      source_dir: ""
+    - name: 유튜브3
+      source_dir: ""
+
+# 운영 규칙
+limits:
+  daily_max_comments: 10        # 하루 게시 상한 (대시보드에서도 변경 가능)
+
+# 유튜브 데이터 (선택)
+youtube:
+  api_key: ""                   # YouTube Data API v3 키가 있으면 댓글·통계가 더 안정적
+  cookies_from_browser: ""      # "chrome" 이면 yt-dlp가 크롬 쿠키를 사용 (봇 확인 우회)
+  timeout: 30
+
+# AI 초안 (선택) — 없으면 규칙을 지키는 로컬 문장 생성기로 동작
+ai:
+  provider: ""                  # "" | "openai" | "gemini"
+  openai_model: gpt-4o-mini
+  gemini_model: gemini-2.5-flash
+
+paths:
+  db: data/agent.db
+  screenshots: logs/screenshots
+  profiles: profiles
