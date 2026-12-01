@@ -802,7 +802,15 @@ def _looks_repeated(text: str, existing: list[str]) -> bool:
     bag = _sentence_bag(text)
     if len(bag) < 2:
         return False
-    return any(len(bag & _sentence_bag(other)) >= 2 for other in existing)
+    opener = (_split_sentences(text) or [""])[0]
+    opener = rules.normalize(opener)
+    for other in existing:
+        if len(bag & _sentence_bag(other)) >= 2:
+            return True
+        other_opener = rules.normalize((_split_sentences(other) or [""])[0])
+        if opener and opener == other_opener:
+            return True
+    return False
 
 
 def generate_variants(
