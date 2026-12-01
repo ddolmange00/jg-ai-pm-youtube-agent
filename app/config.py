@@ -48,7 +48,12 @@ DEFAULTS: dict[str, Any] = {
     },
     "limits": {"daily_max_comments": 10},
     "youtube": {"api_key": "", "cookies_from_browser": "", "timeout": 30},
-    "ai": {"provider": "", "openai_model": "gpt-4o-mini", "gemini_model": "gemini-2.5-flash"},
+    "ai": {
+        "provider": "auto",
+        "openai_model": "gpt-4o-mini",
+        "gemini_model": "gemini-2.5-flash",
+        "reasoning_level": "medium",
+    },
     "paths": {"db": "data/agent.db", "screenshots": "logs/screenshots", "profiles": "profiles"},
 }
 

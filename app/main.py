@@ -122,6 +122,9 @@ class ConfigRequest(BaseModel):
     typing_delay_ms: int | None = None
     cookies_from_browser: str | None = None
     ai_provider: str | None = None
+    ai_openai_model: str | None = None
+    ai_gemini_model: str | None = None
+    ai_reasoning_level: str | None = None
 
 
 # ── 유틸 ───────────────────────────────────────────────────
@@ -196,7 +199,11 @@ def _settings_view() -> dict[str, Any]:
         "keyword": cfg.get("search.keyword", "연애"),
         "typing_delay_ms": int(cfg.get("profiles.typing_delay_ms", 90)),
         "cookies_from_browser": str(cfg.get("youtube.cookies_from_browser", "") or ""),
-        "ai_provider": str(cfg.get("ai.provider", "") or ""),
+        "ai_provider": str(cfg.get("ai.provider", "auto") or "auto"),
+        "ai_openai_model": str(cfg.get("ai.openai_model", "gpt-4o-mini") or "gpt-4o-mini"),
+        "ai_gemini_model": str(cfg.get("ai.gemini_model", "gemini-2.5-flash") or "gemini-2.5-flash"),
+        "ai_reasoning_level": str(cfg.get("ai.reasoning_level", "medium") or "medium"),
+        "ai_active": ai.reasoning_label(cfg),
         "ai_keys": providers,
         "youtube_api": bool(cfg.youtube_api_key()),
         "fresh": {
@@ -284,11 +291,13 @@ def status() -> dict[str, Any]:
 
 
 @app.get("/api/config")
+@app.get("/api/settings")
 def get_config() -> dict[str, Any]:
     return _settings_view()
 
 
 @app.post("/api/config")
+@app.post("/api/settings")
 async def update_config(payload: ConfigRequest) -> dict[str, Any]:
     if payload.daily_max_comments is not None:
         value = max(1, min(100, int(payload.daily_max_comments)))
@@ -309,7 +318,19 @@ async def update_config(payload: ConfigRequest) -> dict[str, Any]:
     if payload.cookies_from_browser is not None:
         cfg.set("youtube.cookies_from_browser", payload.cookies_from_browser.strip(), persist=True)
     if payload.ai_provider is not None:
-        cfg.set("ai.provider", payload.ai_provider.strip(), persist=True)
+        provider = payload.ai_provider.strip().lower() or "auto"
+        if provider not in {"auto", "openai", "gemini", "local"}:
+            raise HTTPException(status_code=400, detail="ai_provider 는 auto/openai/gemini/local 중 하나입니다.")
+        cfg.set("ai.provider", provider, persist=True)
+    if payload.ai_openai_model is not None:
+        cfg.set("ai.openai_model", payload.ai_openai_model.strip() or "gpt-4o-mini", persist=True)
+    if payload.ai_gemini_model is not None:
+        cfg.set("ai.gemini_model", payload.ai_gemini_model.strip() or "gemini-2.5-flash", persist=True)
+    if payload.ai_reasoning_level is not None:
+        level = payload.ai_reasoning_level.strip().lower() or "medium"
+        if level not in {"low", "medium", "high"}:
+            raise HTTPException(status_code=400, detail="ai_reasoning_level 은 low/medium/high 중 하나입니다.")
+        cfg.set("ai.reasoning_level", level, persist=True)
     return {"ok": True, "settings": _settings_view()}
 
 

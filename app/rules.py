@@ -291,6 +291,12 @@ AI_TELL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"[!?]{2,}"), "문장부호 반복"),
     (re.compile(r"매우|굉장히|상당히|정말로"), "과한 부사"),
     (re.compile(r"라고\s*생각합니다|라고\s*느꼈습니다"), "보고서 말투"),
+    (re.compile(r"인상적이(네요|에요|었)|인상\s*깊"), "감상문 말투"),
+    (re.compile(r"다시\s*생각해\s*보게|생각하게\s*되(네요|었)"), "감상문 말투"),
+    (re.compile(r"공감합니다|위로가\s*됩니다|많은\s*도움"), "감상문 말투"),
+    (re.compile(r"어떨까요|어떠신가요|해\s*보시는\s*건"), "권유 말투"),
+    (re.compile(r"유익한|좋은\s*정보|알찬\s*정보"), "정보글 말투"),
+    (re.compile(r"요약하자면|정리하자면|마무리하자면"), "요약체"),
 ]
 LAUGH_RE = re.compile(r"ㅋㅋ+|ㅎㅎ+|ㅠㅠ+|ㅜㅜ+")
 EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
@@ -369,6 +375,11 @@ def human_likeness(
         if pattern.search(text):
             score -= 12
             notes.append(f"{reason}이 보여요.")
+
+    # '~네요'만 세 번 이상 붙이면 오히려 AI 티가 난다
+    if text.count("네요") >= 3:
+        score -= 12
+        notes.append("'~네요'가 세 번 이상 반복돼요.")
 
     if len(set(re.findall(r"[가-힣]{2,}", text))) <= 3 and length > 50:
         score -= 5

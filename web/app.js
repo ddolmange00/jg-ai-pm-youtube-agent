@@ -120,6 +120,31 @@ function providerLabel(provider) {
   return "로컬 생성";
 }
 
+// 지금 설정으로 실제 쓰일 공급자·모델·추론 수준
+function activeModelInfo() {
+  const s = S.settings || {};
+  const provider = s.ai_provider || "auto";
+  const level = (s.ai_reasoning_level || "medium").toUpperCase();
+  const keys = s.ai_keys || {};
+  let name = "Local";
+  if (provider === "openai") name = s.ai_openai_model || "gpt-4o-mini";
+  else if (provider === "gemini") name = s.ai_gemini_model || "gemini-2.5-flash";
+  else if (provider !== "local") {
+    if (keys.openai) name = s.ai_openai_model || "gpt-4o-mini";
+    else if (keys.gemini) name = s.ai_gemini_model || "gemini-2.5-flash";
+  }
+  return { name, level };
+}
+
+function renderActiveModel() {
+  const modelEl = $("#activeModelLabel");
+  const levelEl = $("#activeReasoningLabel");
+  if (!modelEl || !levelEl) return;
+  const info = activeModelInfo();
+  modelEl.textContent = info.name;
+  levelEl.textContent = info.level;
+}
+
 /* ── 화면 전환 ────────────────────────────────────────────── */
 function showView(name) {
   S.view = name;
@@ -192,6 +217,7 @@ function renderTop() {
   if (!shown.length) {
     stack.innerHTML = `<span class="muted" style="font-size:10.5px">프로필 없음</span>`;
   }
+  renderActiveModel();
 }
 
 /* ── 프로필 ───────────────────────────────────────────────── */
@@ -662,7 +688,7 @@ async function generateDraft(profile, force = false) {
       body: JSON.stringify({
         video_id: S.selectedVideo.video_id,
         profile: profile === "auto" ? "" : profile,
-        provider: (S.settings && S.settings.ai_provider) || "",
+        provider: (S.settings && S.settings.ai_provider) || "auto",
       }),
     });
     S.drafts[key] = {
@@ -975,19 +1001,25 @@ async function doRefine(instruction) {
         video_id: S.selectedVideo.video_id,
         text,
         profile: S.activeProfile === "auto" ? "" : S.activeProfile,
-        provider: (S.settings && S.settings.ai_provider) || "",
+        provider: (S.settings && S.settings.ai_provider) || "auto",
         instruction,
       }),
     });
     const before = res.before && res.before.stats && res.before.stats.human;
     const after = res.validation && res.validation.stats && res.validation.stats.human;
-    d.comment = res.comment;
-    d.validation = res.validation;
-    d.validatedText = res.comment;
+    if (typeof res.comment !== "string" || !res.comment.trim()) {
+      throw new Error("다듬기 결과가 비어 있습니다.");
+    }
+    const refined = res.comment.trim();
+    d.comment = refined;
+    d.validation = res.validation || null;
+    d.validatedText = refined;
     d.provider = res.provider || d.provider;
-    $("#draftText").value = res.comment;
-    S.validation = res.validation;
+    d.notes = res.notes || [];
+    $("#draftText").value = refined;
+    S.validation = res.validation || null;
     renderDraft();
+    if ($("#draftText").value !== d.comment) $("#draftText").value = d.comment;
     const delta = before && after ? after.score - before.score : 0;
     toast(
       res.changed
@@ -1017,7 +1049,7 @@ async function showVariants() {
       body: JSON.stringify({
         video_id: S.selectedVideo.video_id,
         profile: S.activeProfile === "auto" ? "" : S.activeProfile,
-        provider: (S.settings && S.settings.ai_provider) || "",
+        provider: (S.settings && S.settings.ai_provider) || "auto",
         count: 3,
       }),
     });
@@ -1083,7 +1115,7 @@ async function generateAllAccountDrafts() {
       body: JSON.stringify({
         video_id: S.selectedVideo.video_id,
         profiles: S.profiles.map((p) => p.name),
-        provider: (S.settings && S.settings.ai_provider) || "",
+        provider: (S.settings && S.settings.ai_provider) || "auto",
       }),
     });
     const drafts = res.drafts || [];
@@ -1252,29 +1284,39 @@ function renderSettings() {
   $("#setMinChars").value = s.min_chars;
   $("#setMaxChars").value = s.max_chars;
   $("#setTyping").value = s.typing_delay_ms;
-  $("#setAiProvider").value = s.ai_provider || "";
+  $("#setAiProvider").value = s.ai_provider || "auto";
+  if ($("#setOpenaiModel")) $("#setOpenaiModel").value = s.ai_openai_model || "gpt-4o-mini";
+  if ($("#setGeminiModel")) $("#setGeminiModel").value = s.ai_gemini_model || "gemini-2.5-flash";
+  if ($("#setAiReasoning")) $("#setAiReasoning").value = s.ai_reasoning_level || "medium";
   $("#setCookies").value = s.cookies_from_browser || "";
   $("#configPath").textContent = s.config_path || "";
   const keys = s.ai_keys || {};
   $("#keyStatus").textContent = `OpenAI ${keys.openai ? "O" : "X"} · Gemini ${keys.gemini ? "O" : "X"} · YouTube ${s.youtube_api ? "O" : "X"}`;
   renderSettingsProfiles();
+  renderActiveModel();
 }
 
 async function saveRules() {
   const btn = $("#btnSaveRules");
   btn.disabled = true;
   try {
-    await api("/api/config", {
+    const res = await api("/api/settings", {
       method: "POST",
       body: JSON.stringify({
         daily_max_comments: Number($("#setDailyMax").value) || 10,
         min_chars: Number($("#setMinChars").value) || 40,
         max_chars: Number($("#setMaxChars").value) || 120,
         typing_delay_ms: Number($("#setTyping").value),
-        ai_provider: $("#setAiProvider").value,
+        ai_provider: $("#setAiProvider").value || "auto",
+        ai_openai_model: ($("#setOpenaiModel") && $("#setOpenaiModel").value.trim()) || "gpt-4o-mini",
+        ai_gemini_model: ($("#setGeminiModel") && $("#setGeminiModel").value.trim()) || "gemini-2.5-flash",
+        ai_reasoning_level: ($("#setAiReasoning") && $("#setAiReasoning").value) || "medium",
         cookies_from_browser: $("#setCookies").value,
       }),
     });
+    if (res && res.settings) S.settings = res.settings;
+    renderSettings();
+    renderActiveModel();
     $("#rulesSaved").textContent = "저장했습니다.";
     setTimeout(() => { $("#rulesSaved").textContent = ""; }, 2500);
     await loadStatus();

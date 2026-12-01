@@ -67,9 +67,10 @@ youtube:
 
 # AI 초안 (선택) — 없으면 규칙을 지키는 로컬 문장 생성기로 동작
 ai:
-  provider: ""                  # "" | "openai" | "gemini"
-  openai_model: gpt-4o-mini
-  gemini_model: gemini-2.5-flash
+  provider: auto                # auto | openai | gemini | local
+  openai_model: gpt-4o-mini     # o3·o4·gpt-5 계열은 reasoning_effort 로 전달됩니다
+  gemini_model: gemini-2.5-flash  # 2.5 계열은 thinkingBudget 으로 전달됩니다
+  reasoning_level: medium       # low | medium | high (high 는 자체 비평 1회)
 
 paths:
   db: data/agent.db
