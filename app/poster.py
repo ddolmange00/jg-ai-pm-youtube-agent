@@ -6,9 +6,8 @@
 """
 from __future__ import annotations
 
-import random
-import re
 import time
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable
 
@@ -76,7 +75,7 @@ class PostError(Exception):
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"[\s\u200b\u200c\u200d]+", "", text or "")
+    return " ".join(unicodedata.normalize("NFC", text or "").replace("\u200b", "").split())
 
 
 def _first(page: Any, selectors: list[str], *, visible: bool = True, timeout: float = 0.0) -> Any | None:
@@ -139,6 +138,27 @@ def _switch_to_newest(page: Any) -> bool:
                 return True
     except Exception:
         return False
+    return False
+
+
+def _type_comment(page: Any, editor: Any, text: str, delay: int, emit: Emit) -> bool:
+    """Type into a clean editor and verify how the browser rendered the result."""
+    expected = _norm(text)
+    emit("typing", f"한 글자씩 입력 중 (0/{len(text)})", 38)
+    for attempt in range(2):
+        if attempt:
+            emit("typing", "입력창을 비운 뒤 다시 입력 중", 39)
+        editor.fill("")
+        editor.focus()
+        for index, char in enumerate(text, 1):
+            page.keyboard.insert_text(char)
+            if index % 3 == 0 or index == len(text):
+                emit("typing", f"한 글자씩 입력 중 ({index}/{len(text)})",
+                     38 + int(40 * index / len(text)))
+            page.wait_for_timeout(delay)
+        page.wait_for_timeout(450)
+        if _norm(editor.inner_text()) == expected:
+            return True
     return False
 
 
@@ -248,45 +268,13 @@ def post_comment(
                 shot = _screenshot(page, cfg, video_id, "no-editor")
                 raise PostError("댓글 입력란을 찾지 못했습니다.", step="prepare", screenshot=shot)
             try:
-                editor.click(timeout=5_000)
-            except Exception:
-                pass
-            page.wait_for_timeout(400)
-
-            emit("typing", f"한 글자씩 입력 중 (0/{len(text)})", 38)
-            page.keyboard.type(" ")  # 포커스 확보용
-            page.wait_for_timeout(150)
-            page.keyboard.press("Backspace")
-
-            typed = ""
-            for index, char in enumerate(text):
-                page.keyboard.type(char)
-                typed += char
-                if index % 3 == 0 or index == len(text) - 1:
-                    progress = 38 + int(40 * (index + 1) / max(len(text), 1))
-                    emit("typing", f"한 글자씩 입력 중 ({index + 1}/{len(text)})", progress)
-                page.wait_for_timeout(typing_delay + random.randint(0, 40))
-            page.wait_for_timeout(600)
-
-            # 입력이 실제로 들어갔는지 확인 (안 들어갔으면 insert_text 로 재시도)
-            try:
-                current = editor.inner_text()
-            except Exception:
-                current = ""
-            if _norm(text) != _norm(current):
-                emit("typing", "입력 방식 전환 중", 78)
-                try:
-                    editor.fill("")
-                    for char in text:
-                        page.keyboard.insert_text(char)
-                        page.wait_for_timeout(max(15, typing_delay // 3))
-                except Exception as exc:
-                    shot = _screenshot(page, cfg, video_id, "typing-failed")
-                    raise PostError(f"댓글을 입력하지 못했습니다: {str(exc)[:140]}", step="typing", screenshot=shot) from exc
-
-            if _norm(editor.inner_text()) != _norm(text):
-                raise PostError("입력 내용이 초안과 달라 게시를 중단했습니다.", step="typing",
-                                screenshot=_screenshot(page, cfg, video_id, "text-mismatch"))
+                matched = _type_comment(page, editor, text, typing_delay, emit)
+            except PlaywrightError as exc:
+                raise PostError("댓글 입력창을 제어하지 못했습니다.", step="typing",
+                                screenshot=_screenshot(page, cfg, video_id, "typing-failed")) from exc
+            if not matched:
+                raise PostError("입력창을 비우고 다시 입력했지만 내용이 초안과 달라 게시를 중단했습니다.",
+                                step="typing", screenshot=_screenshot(page, cfg, video_id, "text-mismatch"))
             # Only a newly observed permalink with matching full text can confirm this submission.
             threads = page.locator("ytd-comment-thread-renderer")
             def matching_links():
