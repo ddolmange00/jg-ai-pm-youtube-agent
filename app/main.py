@@ -274,7 +274,7 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/status")
 def status() -> dict[str, Any]:
-    today = store.success_count_today()
+    today = store.posting_decision("", int(cfg.get("limits.daily_max_comments", 10))).today_count
     stats = store.history_stats(7)
     return {
         "today_count": today,
@@ -637,12 +637,7 @@ async def validate_draft(payload: ValidateRequest) -> dict[str, Any]:
         min_chars=int(cfg.get("comment.min_chars", 40)),
         max_chars=int(cfg.get("comment.max_chars", 120)),
     )
-    decision = rules.evaluate_posting(
-        video_id=payload.video_id,
-        already_posted=store.has_success(payload.video_id),
-        today_count=store.success_count_today(),
-        daily_max=int(cfg.get("limits.daily_max_comments", 10)),
-    )
+    decision = store.posting_decision(payload.video_id, int(cfg.get("limits.daily_max_comments", 10)))
     return {"validation": result.as_dict(), "posting": decision.__dict__}
 
 
@@ -693,9 +688,15 @@ async def create_comment(payload: CommentRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="댓글 내용이 비어 있습니다.")
     ctx = await _context(payload.video_id, fallback_title=payload.video_title)
 
+    daily_max = int(cfg.get("limits.daily_max_comments", 10))
+    availability = store.posting_decision(payload.video_id, daily_max)
+    if not availability.ok:
+        raise HTTPException(409, {"code": availability.code, "message": availability.message})
+
     history = store.recent_texts(30)
     validation = rules.validate_comment(
         text,
+        sources=ctx.evidence_sources(),
         anchors=ctx.anchors(cfg.get("comment.brand", "운명원")),
         history=history,
         brand=cfg.get("comment.brand", "운명원"),
@@ -709,17 +710,12 @@ async def create_comment(payload: CommentRequest) -> dict[str, Any]:
             detail={"code": "rule_violation", "message": "댓글 규칙을 통과하지 못했습니다.", "validation": validation.as_dict()},
         )
 
-    decision = rules.evaluate_posting(
-        video_id=payload.video_id,
-        already_posted=store.has_success(payload.video_id),
-        today_count=store.success_count_today(),
-        daily_max=int(cfg.get("limits.daily_max_comments", 10)),
+    profile_name = _pick_profile(payload.profile)
+    decision, attempt_id = store.reserve_attempt(
+        payload.video_id, ctx.title or payload.video_title, profile_name, text, daily_max
     )
     if not decision.ok:
-        raise HTTPException(status_code=409, detail={"code": decision.code, "message": decision.message})
-
-    profile_name = _pick_profile(payload.profile)
-    attempt_id = store.create_attempt(payload.video_id, ctx.title or payload.video_title, profile_name, text)
+        raise HTTPException(409, {"code": decision.code, "message": decision.message})
     job = runner.start(
         video_id=payload.video_id,
         video_title=ctx.title or payload.video_title,
@@ -752,8 +748,8 @@ def history(
     days: int = 0,
     q: str = "",
 ) -> dict[str, Any]:
-    today = store.success_count_today()
-    status = status if status in {"success", "failed", "pending"} else ""
+    today = store.posting_decision("", int(cfg.get("limits.daily_max_comments", 10))).today_count
+    status = status if status in {"success", "failed", "pending", "unconfirmed"} else ""
     items = store.history(
         limit=max(1, min(200, limit)),
         offset=max(0, offset),
@@ -779,7 +775,7 @@ def history_export(
     q: str = "",
 ) -> Response:
     """실행 기록 CSV. 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM 을 붙인다."""
-    status = status if status in {"success", "failed", "pending"} else ""
+    status = status if status in {"success", "failed", "pending", "unconfirmed"} else ""
     items = store.history(
         limit=5000,
         status=status,
@@ -802,7 +798,7 @@ def history_export(
                     item.get("video_title") or item.get("video_id"),
                     item.get("profile"),
                     item.get("text"),
-                    {"success": "성공", "failed": "실패", "pending": "진행중"}.get(item.get("status"), item.get("status")),
+                    {"success": "성공", "failed": "실패", "pending": "진행중", "unconfirmed": "확인 대기"}.get(item.get("status"), item.get("status")),
                     (item.get("reason") or "").split("\n")[0],
                     item.get("comment_url"),
                     item.get("screenshot"),

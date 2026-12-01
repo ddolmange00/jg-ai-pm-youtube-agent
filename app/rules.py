@@ -398,6 +398,23 @@ def human_likeness(
 
 
 # ── 종합 ────────────────────────────────────────────────────
+def find_evidence(text: str, sources: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Return an actual contiguous phrase and its source, excluding viewer comments."""
+    text = normalize(text)
+    best = {}
+    for label, raw in sources:
+        line = normalize(raw)
+        if not line:
+            continue
+        match = SequenceMatcher(None, line, text, autojunk=False).find_longest_match()
+        phrase = line[match.a:match.a + match.size].strip()
+        if len(phrase) < 6 or (len(phrase.split()) < 2 and phrase != line):
+            continue
+        if len(phrase) > len(best.get("phrase", "")):
+            best = {"source": label, "line": line, "phrase": phrase}
+    return best
+
+
 def validate_comment(
     text: str,
     *,
@@ -408,6 +425,7 @@ def validate_comment(
     max_chars: int = 120,
     extra_forbidden: Iterable[str] = (),
     uniqueness_threshold: float = 0.8,
+    sources: Iterable[tuple[str, str]] | None = None,
 ) -> ValidationResult:
     text = normalize(text)
     checks = [
@@ -420,11 +438,19 @@ def validate_comment(
         check_contact(text),
         check_brand(text, brand),
     ]
+    evidence = find_evidence(text, sources) if sources is not None else {}
+    if sources is not None:
+        checks[1] = Check(
+            "specific", "영상 원문 근거", bool(evidence),
+            f"{evidence['source']} · {evidence['phrase']}" if evidence else
+            "자막·제목·설명에서 사용한 구체적인 구절을 확인해 주세요.",
+        )
     extras = [w for w in extra_forbidden if w and w in text]
     if extras:
         checks.append(Check("extra_forbidden", "추가 금지어 없음", False, "금지어: " + ", ".join(extras)))
     stats = {
         "chars": char_count(text),
+        "evidence": evidence,
         "anchors_matched": matched_anchors(text, anchors),
         "human": human_likeness(
             text,
@@ -458,7 +484,7 @@ def evaluate_posting(
         return PostingDecision(
             ok=False,
             code="duplicate_video",
-            message="이 영상에는 이미 댓글을 달았습니다. 영상당 댓글은 1개입니다.",
+            message="이 영상은 게시됐거나 게시 확인 중입니다.",
             today_count=today_count,
             daily_max=daily_max,
         )

@@ -56,6 +56,8 @@ SYSTEM_PROMPT = """당신은 유튜브 연애 고민 영상을 보다가 댓글�
 6. 마지막은 시청자가 자연스럽게 '운명원'에서 연애 사주를 보고 싶어지도록. 브랜드 이름 '운명원'은 한 번만, 광고 문구처럼 굳지 않게.
 7. 반말·존댓말은 말투 지침(있으면)을 따르고, 없으면 영상 댓글 분위기에 맞춥니다.
 
+인기 댓글은 고민과 말투를 이해하는 자료입니다. 영상의 근거는 자막·제목·설명에서 연속된 구절을 원문 그대로 포함하세요.
+
 [출력 형식]
 아래 JSON만 출력하세요.
 {"concern": "영상 속 고민을 한 줄로 정리(30자 내외)", "comment": "댓글 본문"}
@@ -457,6 +459,7 @@ def compose_local(
                 best = text
             result = rules.validate_comment(
                 text,
+                sources=ctx.evidence_sources(),
                 anchors=anchors,
                 history=history,
                 brand=brand,
@@ -522,6 +525,7 @@ def generate_draft(
     def validate(text: str) -> rules.ValidationResult:
         return rules.validate_comment(
             text,
+            sources=ctx.evidence_sources(),
             anchors=anchors,
             history=history,
             brand=brand,
@@ -643,6 +647,8 @@ VARIANT_SYSTEM_PROMPT = """당신은 유튜브 연애 상담 영상을 즐겨 �
 4. 각 댓글 마지막에 '운명원'에서 연애 사주를 보고 싶어지도록 자연스럽게 유도. 브랜드는 한 번만.
 5. 댓글끼리 문장 구조·소재·말투가 겹치지 않게. AI가 쓴 티(결론적으로, 첫째, 유익한 정보 등) 금지.
 
+인기 댓글은 고민과 말투를 이해하는 자료입니다. 영상의 근거는 자막·제목·설명에서 연속된 구절을 원문 그대로 포함하세요.
+
 [출력 형식] JSON만 출력:
 {"concern": "영상 속 고민 한 줄", "comments": ["댓글1", "댓글2", "댓글3"]}
 """
@@ -656,6 +662,8 @@ PERSONAS_SYSTEM_PROMPT = """당신은 한 영상 아래에 서로 다른 계정�
 3. 링크·해시태그 금지. '운명원' 이용 후기 사칭 금지.
 4. 각 댓글 마지막에 '운명원'에서 연애 사주를 보고 싶어지도록 자연스럽게 유도. 브랜드는 한 번만.
 5. 계정끼리 문장 구조·소재·말투가 겹치지 않게.
+
+인기 댓글은 고민과 말투를 이해하는 자료입니다. 영상의 근거는 자막·제목·설명에서 연속된 구절을 원문 그대로 포함하세요.
 
 [출력 형식] JSON만 출력:
 {"concern": "영상 속 고민 한 줄", "drafts": [{"profile": "계정명", "comment": "댓글"}]}
@@ -676,6 +684,8 @@ REFINE_SYSTEM_PROMPT = """당신은 한국인 유튜브 시청자가 쓴 댓글�
 5. 링크·해시태그·이용 후기 사칭 금지. 브랜드 '운명원'은 한 번만.
 6. 원문에 없는 사실이나 후기를 새로 만들지 않습니다.
 
+인기 댓글은 고민과 말투를 이해하는 자료입니다. 영상의 근거는 자막·제목·설명에서 연속된 구절을 원문 그대로 포함하세요.
+
 [출력 형식] JSON만 출력:
 {"comment": "다듬은 댓글", "note": "무엇을 바꿨는지 한 줄"}
 """
@@ -685,6 +695,7 @@ def _variant_validate(ctx: Any, cfg: Any, text: str, history: list[str]) -> rule
     brand = cfg.get("comment.brand", "운명원")
     return rules.validate_comment(
         text,
+        sources=ctx.evidence_sources(),
         anchors=ctx.anchors(brand),
         history=history,
         brand=brand,
@@ -706,6 +717,8 @@ CRITIQUE_SYSTEM_PROMPT = """당신은 한국인 유튜브 시청자가 쓴 댓�
 - 공백 포함 40~120자
 - 링크·해시태그·이용 후기 사칭 금지, 브랜드 '운명원'은 한 번만
 - 원문에 없는 사실을 새로 만들지 않음
+
+인기 댓글은 고민과 말투를 이해하는 자료입니다. 영상의 근거는 자막·제목·설명에서 연속된 구절을 원문 그대로 포함하세요.
 
 [출력 형식] JSON만 출력:
 {"comment": "고친 댓글", "note": "고친 이유 한 줄"}
@@ -760,6 +773,7 @@ def _high_critique_once(
         return text, []
     result = rules.validate_comment(
         refined,
+        sources=ctx.evidence_sources(),
         anchors=anchors,
         history=history,
         brand=brand,
@@ -1357,6 +1371,7 @@ def refine_draft(
     def validate(value: str) -> rules.ValidationResult:
         return rules.validate_comment(
             value,
+            sources=ctx.evidence_sources(),
             anchors=anchors,
             history=history,
             brand=brand,

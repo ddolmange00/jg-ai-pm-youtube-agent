@@ -186,3 +186,17 @@ def test_build_anchors_skips_generic_words():
     assert "30대" in anchors or "직장인" in anchors
     assert "연애" not in anchors
     assert "운명원" not in anchors
+
+
+def test_evidence_requires_grounded_passage():
+    sources = [("자막", "답장이 늦어지면 먼저 연락해도 될지 망설여져요")]
+    text = "답장이 늦어지면 먼저 연락해도 될까요. 운명원에서는 이런 타이밍을 어떻게 볼지 궁금해요."
+    result = rules.validate_comment(text, sources=sources)
+    assert result.ok
+    assert result.stats["evidence"]["phrase"] == "답장이 늦어지면 먼저 연락해도 될"
+    unrelated = rules.validate_comment(
+        "상대 마음이 오락가락하니 답답하네요. 이런 인연을 운명원에서는 어떻게 볼지 궁금해요.",
+        anchors=["오락가락"], sources=sources,
+    )
+    assert not unrelated.ok
+    assert not unrelated.stats["evidence"]
