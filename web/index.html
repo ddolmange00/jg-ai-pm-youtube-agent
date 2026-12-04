@@ -164,6 +164,7 @@
                 <span id="draftLoadingText">초안을 쓰는 중…</span>
               </div>
 
+              <p id="draftEvidence" hidden></p>
               <textarea id="draftText" class="draft-textarea" rows="5" placeholder="영상을 고르면 이 영상만의 댓글 초안이 여기에 나옵니다. 직접 고쳐도 됩니다."></textarea>
 
               <div class="tone-row" id="toneRow">
@@ -313,6 +314,7 @@
           <option value="success">성공</option>
           <option value="failed">실패</option>
           <option value="pending">진행중</option>
+          <option value="unconfirmed">확인 대기</option>
         </select>
         <select id="filterProfile" class="input filter-select" aria-label="프로필">
           <option value="">모든 계정</option>

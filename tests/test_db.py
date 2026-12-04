@@ -127,3 +127,18 @@ def test_history_stats_shape(tmp_path):
 def test_utc_now_iso_format():
     value = utc_now_iso()
     assert datetime.fromisoformat(value).tzinfo is not None
+
+
+def test_concurrent_reservations_and_unconfirmed_attempt(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = Store(tmp_path / "reservations.db")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        requests = list(pool.map(lambda i: store.reserve_attempt(
+            str(i % 2), "영상", "유튜브1", "댓글", 1), range(6)))
+    assert sum(decision.ok for decision, _ in requests) == 1
+    attempt = store.history()[0]
+    store.finish_attempt(attempt["id"], False, unconfirmed=True)
+    assert store.history(status="unconfirmed")[0]["id"] == attempt["id"]
+    assert store.posting_decision(attempt["video_id"], 10).code == "duplicate_video"
+    assert store.posting_decision("different", 1).code == "daily_limit"

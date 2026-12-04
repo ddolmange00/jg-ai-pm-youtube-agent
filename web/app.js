@@ -557,7 +557,7 @@ async function loadUrl() {
 async function selectVideo(video) {
   S.selectedVideo = video;
   S.context = null;
-  S.drafts = {};
+  ++S.validateSeq;
   S.validation = null;
   S.validating = false;
   S.hasComment = false;
@@ -574,6 +574,7 @@ async function selectVideo(video) {
   $("#transcriptBox").textContent = "자막을 확인하는 중…";
   $("#anchorCloud").innerHTML = "";
   $("#checks").innerHTML = "";
+  $("#draftEvidence").hidden = true;
   $("#checkSummary").textContent = "초안을 입력하면 자동으로 검사합니다.";
   $("#humanScore").textContent = "—";
   $("#humanBar").style.width = "0%";
@@ -594,10 +595,13 @@ async function selectVideo(video) {
 
   try {
     const ctx = await api(`/api/videos/${encodeURIComponent(video.video_id)}/context`);
+    if (S.selectedVideo !== video) return;
     S.context = ctx;
     renderContext(ctx);
-    await ensureDraft(S.activeProfile, { force: true });
+    await ensureDraft(S.activeProfile);
+    if (S.selectedVideo === video) $("#draftLoading").classList.add("hidden");
   } catch (err) {
+    if (S.selectedVideo !== video) return;
     $("#draftLoading").classList.add("hidden");
     $("#concernText").textContent = "영상 맥락을 읽지 못했습니다.";
     toast(err.message, "bad");
@@ -674,9 +678,15 @@ async function ensureDraft(profile, { force = false } = {}) {
   await generateDraft(profile, force);
 }
 
+const generating = new Map();
+
 async function generateDraft(profile, force = false) {
   if (!S.selectedVideo) return;
   const key = draftKey(profile);
+  const draft = S.drafts[key];
+  const originalText = draft?.comment;
+  const token = Symbol();
+  generating.set(key, token);
   const isLoadingActive = profile === S.activeProfile;
   if (isLoadingActive) {
     $("#draftLoading").classList.remove("hidden");
@@ -691,6 +701,7 @@ async function generateDraft(profile, force = false) {
         provider: (S.settings && S.settings.ai_provider) || "auto",
       }),
     });
+    if (generating.get(key) !== token || S.drafts[key] !== draft || draft?.comment !== originalText) return;
     S.drafts[key] = {
       comment: res.comment || "",
       concern: res.concern || "",
@@ -702,18 +713,22 @@ async function generateDraft(profile, force = false) {
       anchors: res.anchors || [],
     };
     S.lastDraftAt = Date.now();
-    if (profile === S.activeProfile) {
+    if (key === draftKey()) {
       renderDraft();
     }
     renderAccountStrip();
   } catch (err) {
     toast("초안을 만들지 못했습니다: " + err.message, "bad");
   } finally {
-    if (isLoadingActive) $("#draftLoading").classList.add("hidden");
+    if (generating.get(key) === token) {
+      generating.delete(key);
+      if (key === draftKey()) $("#draftLoading").classList.add("hidden");
+    }
   }
 }
 
 function renderDraft() {
+  $("#draftLoading").classList.toggle("hidden", !generating.has(draftKey()));
   const d = currentDraft();
   if (!d) {
     $("#draftText").value = "";
@@ -758,6 +773,7 @@ function updateCharCount() {
 
 let validateTimer = null;
 function scheduleValidate() {
+  ++S.validateSeq;
   clearTimeout(validateTimer);
   S.validating = true;
   updatePublishState();
@@ -766,6 +782,7 @@ function scheduleValidate() {
 
 async function validateNow() {
   if (!S.selectedVideo) return;
+  const key = draftKey();
   const text = $("#draftText").value.trim();
   if (!text) {
     S.validation = null;
@@ -781,7 +798,7 @@ async function validateNow() {
       method: "POST",
       body: JSON.stringify({ video_id: S.selectedVideo.video_id, text }),
     });
-    if (seq !== S.validateSeq) return;
+    if (seq !== S.validateSeq || key !== draftKey() || text !== $("#draftText").value.trim()) return;
     S.validation = res.validation;
     S.posting = res.posting;
     S.hasComment = Boolean(res.posting && res.posting.code === "duplicate_video");
@@ -794,7 +811,7 @@ async function validateNow() {
   } catch (err) {
     /* 검사 실패는 조용히 — 게시 버튼은 비활성 유지 */
   } finally {
-    if (seq === S.validateSeq) {
+    if (seq === S.validateSeq && key === draftKey() && text === $("#draftText").value.trim()) {
       S.validating = false;
       updatePublishState();
     }
@@ -805,6 +822,7 @@ function renderValidation(validation, posting) {
   const grid = $("#checks");
   grid.innerHTML = "";
   if (!validation) {
+    $("#draftEvidence").hidden = true;
     $("#checkSummary").textContent = "초안을 입력하면 자동으로 검사합니다.";
     $("#humanScore").textContent = "—";
     $("#humanBar").style.width = "0%";
@@ -815,6 +833,17 @@ function renderValidation(validation, posting) {
     return;
   }
   const checks = [...(validation.checks || [])];
+  const evidence = validation.stats?.evidence;
+  const source = $("#draftEvidence");
+  source.hidden = !evidence?.phrase;
+  source.replaceChildren();
+  if (evidence?.phrase) {
+    const start = evidence.line.indexOf(evidence.phrase);
+    const highlight = document.createElement("mark");
+    highlight.textContent = evidence.phrase;
+    source.append(`${evidence.source} · `, evidence.line.slice(0, start), highlight,
+                  evidence.line.slice(start + evidence.phrase.length));
+  }
   const okCount = checks.filter((c) => c.ok).length;
   if (posting && !posting.ok) {
     checks.push({ label: "게시 가능", ok: false, detail: posting.message });
@@ -929,19 +958,21 @@ function pollJob(jobId) {
         li.textContent = s.message;
         steps.appendChild(li);
       });
-      if (job.status === "success") {
+      if (["success", "unconfirmed"].includes(job.status)) {
         clearInterval(S.jobTimer);
         S.postingNow = false;
         S.busy = false;
-        S.hasComment = true;
+        S.hasComment = job.video_id === S.selectedVideo?.video_id;
         const url = job.result && job.result.comment_url;
-        const shot = job.result && job.result.screenshots && job.result.screenshots.slice(-1)[0];
+        const shot = job.result?.screenshots?.at(-1) || job.screenshot;
         const box = $("#postResult");
         box.classList.remove("hidden");
-        box.className = "post-result ok";
-        box.innerHTML = `게시 완료 · <a href="${esc(url || "#")}" target="_blank" rel="noreferrer">댓글 보기 ↗</a>
-          ${shot ? `<div><a href="/${esc(shot)}" target="_blank">성공 화면 캡처 보기</a></div>` : ""}`;
-        toast("게시 완료 · 내 댓글이 확인되었습니다.", "ok");
+        const confirmed = job.status === "success";
+        box.className = confirmed ? "post-result ok" : "post-result";
+        box.innerHTML = `${confirmed ? "게시 확인됨" : "게시 확인 대기"}
+          ${url ? ` · <a href="${esc(url)}" target="_blank" rel="noreferrer">댓글 보기 ↗</a>` : ""}
+          ${shot ? `<div><a href="/${esc(shot)}" target="_blank">화면 캡처 보기</a></div>` : ""}`;
+        toast(confirmed ? "게시한 댓글을 확인했습니다." : "댓글 노출 확인 대기 중입니다.");
         loadStatus();
         loadHistory();
         updatePublishState();
@@ -985,6 +1016,8 @@ function closeRefinePop() { $("#refinePop").classList.add("hidden"); }
 async function doRefine(instruction) {
   const d = currentDraft();
   if (!S.selectedVideo || !d) return toast("영상을 먼저 선택하세요.", "bad");
+  const key = draftKey();
+  const originalText = d.comment;
   const text = $("#draftText").value.trim();
   if (!text) return toast("다듬을 초안이 비어 있습니다.", "bad");
   closeRefinePop();
@@ -1011,20 +1044,21 @@ async function doRefine(instruction) {
       throw new Error("다듬기 결과가 비어 있습니다.");
     }
     const refined = res.comment.trim();
+    if (S.drafts[key] !== d || d.comment !== originalText) return;
     d.comment = refined;
     d.validation = res.validation || null;
     d.validatedText = refined;
     d.provider = res.provider || d.provider;
     d.notes = res.notes || [];
-    $("#draftText").value = refined;
+    if (key !== draftKey()) return;
     S.validation = res.validation || null;
     renderDraft();
-    if ($("#draftText").value !== d.comment) $("#draftText").value = d.comment;
+
     const delta = before && after ? after.score - before.score : 0;
     toast(
       res.changed
         ? `초안을 다듬었습니다.${delta ? ` 사람처럼 보이는 정도 ${before.score} → ${after.score}` : ""}`
-        : "이미 자연스러워서 크게 바꾸지 않았습니다.",
+        : "다듬기 결과가 원문과 같습니다.",
       "ok"
     );
   } catch (err) {
@@ -1032,12 +1066,13 @@ async function doRefine(instruction) {
   } finally {
     btn.disabled = false;
     btn.innerHTML = label;
-    $("#draftLoading").classList.add("hidden");
+    if (key === draftKey()) $("#draftLoading").classList.add("hidden");
   }
 }
 
 async function showVariants() {
   if (!S.selectedVideo) return toast("영상을 먼저 선택하세요.", "bad");
+  const key = draftKey();
   const dialog = $("#variantDialog");
   dialog.querySelector("h2").textContent = "초안 3안 비교";
   $("#variantMeta").textContent = "같은 영상에 쓸 서로 다른 문장입니다. 마음에 드는 안을 고르세요.";
@@ -1053,13 +1088,13 @@ async function showVariants() {
         count: 3,
       }),
     });
-    renderVariantCards(res.variants || []);
+    if (dialog.open && key === draftKey()) renderVariantCards(res.variants || [], key);
   } catch (err) {
     $("#variantList").innerHTML = `<div class="history-empty"><b>초안을 만들지 못했습니다.</b>${esc(err.message)}</div>`;
   }
 }
 
-function renderVariantCards(variants) {
+function renderVariantCards(variants, key) {
   const box = $("#variantList");
   box.innerHTML = "";
   if (!variants.length) {
@@ -1086,6 +1121,7 @@ function renderVariantCards(variants) {
         </div>
       </div>`;
     card.querySelector("button").addEventListener("click", () => {
+      if (key !== draftKey()) return;
       const d = currentDraft();
       if (!d) return;
       d.comment = v.comment;
@@ -1106,6 +1142,11 @@ function renderVariantCards(variants) {
 async function generateAllAccountDrafts() {
   if (!S.selectedVideo) return toast("영상을 먼저 선택하세요.", "bad");
   if (!S.profiles.length) return toast("프로필을 먼저 추가하세요.", "bad");
+  const videoId = S.selectedVideo.video_id;
+  const originals = new Map(S.profiles.map(({name}) => {
+    const draft = S.drafts[`${videoId}::${name}`];
+    return [name, {draft, text: draft?.comment}];
+  }));
   const btn = $("#btnAllDrafts");
   btn.disabled = true;
   btn.textContent = "계정별로 쓰는 중…";
@@ -1113,14 +1154,17 @@ async function generateAllAccountDrafts() {
     const res = await api("/api/draft/accounts", {
       method: "POST",
       body: JSON.stringify({
-        video_id: S.selectedVideo.video_id,
+        video_id: videoId,
         profiles: S.profiles.map((p) => p.name),
         provider: (S.settings && S.settings.ai_provider) || "auto",
       }),
     });
     const drafts = res.drafts || [];
     drafts.forEach((d) => {
-      S.drafts[`${S.selectedVideo.video_id}::${d.profile}`] = {
+      const key = `${videoId}::${d.profile}`;
+      const before = originals.get(d.profile);
+      if (!before || S.drafts[key] !== before.draft || S.drafts[key]?.comment !== before.text) return;
+      S.drafts[key] = {
         comment: d.comment,
         concern: d.concern,
         validation: d.validation,
@@ -1131,6 +1175,7 @@ async function generateAllAccountDrafts() {
         anchors: d.anchors || [],
       };
     });
+    if (S.selectedVideo?.video_id !== videoId) return;
     renderAccountStrip();
     const dialog = $("#variantDialog");
     dialog.querySelector("h2").textContent = "계정별 초안";
@@ -1211,7 +1256,7 @@ function renderStats(stats) {
     <div class="stat-card accent">
       <div class="stat-label">오늘 게시</div>
       <div class="stat-value">${stats.today}<small> / ${S.dailyMax}</small></div>
-      <div class="stat-sub">성공 기준 · 남은 ${Math.max(0, S.dailyMax - stats.today)}개</div>
+      <div class="stat-sub">게시 확인 기준 · 남은 ${Math.max(0, S.dailyMax - S.today)}개</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">최근 ${stats.days}일</div>
@@ -1221,7 +1266,7 @@ function renderStats(stats) {
     <div class="stat-card">
       <div class="stat-label">성공률</div>
       <div class="stat-value">${stats.success_rate}<small>%</small></div>
-      <div class="stat-sub">성공 ${stats.success} · 실패 ${stats.failed} · 진행 ${stats.pending}</div>
+      <div class="stat-sub">성공 ${stats.success} · 실패 ${stats.failed} · 진행 ${stats.pending} · 확인 대기 ${stats.unconfirmed || 0}</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">사용 계정</div>
@@ -1240,7 +1285,7 @@ function renderHistory(items) {
   items.forEach((h) => {
     const when = h.posted_at_kst || h.created_at_kst || "";
     const [date, time] = when.split(" ");
-    const label = { success: "성공", failed: "실패", pending: "진행중" }[h.status] || h.status;
+    const label = { success: "성공", failed: "실패", pending: "진행중", unconfirmed: "확인 대기" }[h.status] || h.status;
     const item = document.createElement("div");
     item.className = "history-item";
     item.innerHTML = `

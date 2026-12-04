@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
+from . import rules
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -95,22 +96,53 @@ class Store:
             )
             return int(cur.lastrowid)
 
+    def posting_decision(self, video_id: str, daily_max: int):
+        with self.connect() as conn:
+            return self._availability(conn, video_id, daily_max)
+
+    @staticmethod
+    def _availability(conn, video_id, daily_max):
+        duplicate = conn.execute(
+            "SELECT 1 FROM comments WHERE video_id=? AND status IN ('pending','success','unconfirmed') LIMIT 1",
+            (video_id,),
+        ).fetchone()
+        start = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+        bounds = tuple(dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+                       for dt in (start, start + timedelta(days=1)))
+        used = conn.execute(
+            "SELECT COUNT(*) FROM comments WHERE status='pending' OR (status IN ('success','unconfirmed') "
+            "AND COALESCE(posted_at,created_at) >= ? AND COALESCE(posted_at,created_at) < ?)", bounds,
+        ).fetchone()[0]
+        return rules.evaluate_posting(video_id=video_id, already_posted=bool(duplicate),
+                                      today_count=used, daily_max=daily_max)
+
+    def reserve_attempt(self, video_id, video_title, profile, text, daily_max):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            decision = self._availability(conn, video_id, daily_max)
+            if not decision.ok:
+                return decision, None
+            row = conn.execute("INSERT INTO comments(video_id,video_title,profile,text,status,created_at) "
+                               "VALUES (?,?,?,?,'pending',?)", (video_id, video_title, profile, text, utc_now_iso()))
+            return decision, row.lastrowid
+
     def finish_attempt(
         self,
         attempt_id: int,
         ok: bool,
         *,
+        unconfirmed: bool = False,
         reason: str = "",
         screenshot: str = "",
         comment_url: str = "",
         profile: str | None = None,
     ) -> None:
         with self.connect() as conn:
-            if ok:
+            if ok or unconfirmed:
                 conn.execute(
-                    "UPDATE comments SET status='success', reason=?, screenshot=?, comment_url=?,"
+                    "UPDATE comments SET status=?, reason=?, screenshot=?, comment_url=?,"
                     " posted_at=?, profile=COALESCE(?, profile) WHERE id=?",
-                    (reason, screenshot, comment_url, utc_now_iso(), profile, attempt_id),
+                    ("unconfirmed" if unconfirmed else "success", reason, screenshot, comment_url, utc_now_iso(), profile, attempt_id),
                 )
             else:
                 conn.execute(
@@ -155,13 +187,13 @@ class Store:
         with self.connect() as conn:
             if profile:
                 rows = conn.execute(
-                    "SELECT text FROM comments WHERE status IN ('success','pending') AND profile=?"
+                    "SELECT text FROM comments WHERE status IN ('success','pending','unconfirmed') AND profile=?"
                     " ORDER BY id DESC LIMIT ?",
                     (profile, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT text FROM comments WHERE status IN ('success','pending')"
+                    "SELECT text FROM comments WHERE status IN ('success','pending','unconfirmed')"
                     " ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
@@ -280,6 +312,7 @@ class Store:
             "success": len(success),
             "failed": len(failed),
             "pending": len(pending),
+            "unconfirmed": sum(item["status"] == "unconfirmed" for item in items),
             "today": len(today_success),
             "recent_total": len(recent),
             "recent_success": len(recent_success),
